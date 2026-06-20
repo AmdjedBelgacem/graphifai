@@ -1,0 +1,69 @@
+version: "3.9"
+
+services:
+  traefik:
+    image: traefik:v3.3
+    container_name: graphifai-proxy
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=admin@graphifai.com"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "traefik-data:/letsencrypt"
+    restart: unless-stopped
+
+  postgres:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 2G
+
+  redis:
+    restart: always
+
+  minio:
+    restart: always
+
+  backend:
+    restart: always
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          memory: 4G
+          cpus: "2"
+    command: >
+      sh -c "alembic upgrade head &&
+             gunicorn app.main:app -w 4 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000"
+
+  celery-worker:
+    restart: always
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 8G
+          cpus: "4"
+
+  frontend:
+    restart: always
+    deploy:
+      replicas: 2
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: https://api.graphifai.com/api/v1
+        NEXT_PUBLIC_WS_URL: wss://api.graphifai.com/ws
+
+volumes:
+  traefik-data:

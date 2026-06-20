@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.venv/
+venv/
+env/
+
+# Node
+node_modules/
+.next/
+out/
+.turbo/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Docker
+docker-data/
+
+# MLflow
+mlruns/
+
+# Logs
+*.log
+logs/
+
+# Uploads (local dev)
+uploads/
+temp/
+
+# Coverage
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
