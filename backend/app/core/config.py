@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     # ── LLM (global defaults — users can override per-account) ──
     LLM_API_KEY: str = Field(default="")
     LLM_BASE_URL: str = Field(default="https://integrate.api.nvidia.com/v1")
-    LLM_MODEL: str = Field(default="z-ai/glm-5.2")
+    LLM_MODEL: str = Field(default="nvidia/nemotron-3.5-bolt-e4b")
     LLM_MAX_TOKENS: int = Field(default=4096)
     LLM_TEMPERATURE: float = Field(default=0.3)
 
