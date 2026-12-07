@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /onboarding/
+Disallow: /profile/
+Disallow: /_next/
+
+Sitemap: https://graphifai.com/sitemap.xml

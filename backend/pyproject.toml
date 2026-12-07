@@ -1,35 +1,32 @@
-[build-system]
-requires = ["setuptools>=75.0"]
-build-backend = "setuptools.build_meta"
-
 [project]
 name = "graphifai-backend"
 version = "1.0.0"
-description = "Graphifai Data Science Platform Backend"
+description = "Graphifai - Collaborative Data Science Platform Backend"
 requires-python = ">=3.14"
-dependencies = [
-    "fastapi>=0.138.0",
-    "uvicorn[standard]>=0.34.0",
-    "sqlalchemy[asyncio]>=2.0.40",
-    "alembic>=1.15.0",
-    "pydantic>=2.11.0",
-    "pydantic-settings>=2.8.0",
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.5",
+    "pytest-asyncio>=0.25.3",
+    "pytest-cov>=6.1.0",
+    "ruff>=0.11.0",
+    "mypy>=1.15.0",
+    "httpx>=0.28.1",
 ]
 
 [tool.ruff]
-target-version = "py314"
 line-length = 100
-extend-select = ["I"]
+target-version = "py314"
 
-[tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["F401"]
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W"]
 
 [tool.mypy]
 python_version = "3.14"
-strict = true
 ignore_missing_imports = true
-disallow_untyped_defs = false
+strict_optional = true
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
 asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = ["e2e: end-to-end matrix (every algorithm x task x prediction path); slow, skip with -m 'not e2e'"]

@@ -1,16 +1,30 @@
-import { create } from "zustand";
-import type { Workspace } from "@/types";
+"use client";
 
-interface WorkspaceState {
-  currentWorkspace: Workspace | null;
-  workspaces: Workspace[];
-  setCurrentWorkspace: (workspace: Workspace | null) => void;
-  setWorkspaces: (workspaces: Workspace[]) => void;
+import { useWorkspaceStore } from "@/stores/workspaceStore";
+import { apiClient } from "@/lib/api-client";
+import { useCallback } from "react";
+
+export function useWorkspace() {
+  const { currentWorkspace, workspaces, setCurrentWorkspace, setWorkspaces } = useWorkspaceStore();
+
+  const fetchWorkspaces = useCallback(async () => {
+    const res = await apiClient.get<{ data: any[] }>("/workspaces");
+    setWorkspaces(res.data);
+    return res.data;
+  }, [setWorkspaces]);
+
+  const switchWorkspace = useCallback(
+    (slug: string) => {
+      const ws = workspaces.find((w) => w.slug === slug);
+      if (ws) setCurrentWorkspace(ws);
+    },
+    [workspaces, setCurrentWorkspace],
+  );
+
+  return {
+    currentWorkspace,
+    workspaces,
+    fetchWorkspaces,
+    switchWorkspace,
+  };
 }
-
-export const useWorkspaceStore = create<WorkspaceState>((set) => ({
-  currentWorkspace: null,
-  workspaces: [],
-  setCurrentWorkspace: (workspace) => set({ currentWorkspace: workspace }),
-  setWorkspaces: (workspaces) => set({ workspaces }),
-}));

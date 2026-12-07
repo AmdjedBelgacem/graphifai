@@ -1,52 +1,75 @@
-# Python
+# Dependencies
+node_modules/
+.pnpm-store/
 __pycache__/
-*.py[cod]
-*.egg-info/
-dist/
-build/
-.eggs/
-*.egg
+*.pyc
+*.pyo
 .venv/
 venv/
-env/
 
-# Node
-node_modules/
+# Build
 .next/
-out/
-.turbo/
+dist/
+build/
+*.egg-info/
+
+# Environment
+.env
+.env.local
+.env.production
+.env.*.local
 
 # IDE
 .idea/
-.vscode/
 *.swp
 *.swo
-*~
+.vscode/settings.json
 
 # OS
 .DS_Store
 Thumbs.db
 
-# Environment
-.env
-.env.local
-
-# Docker
-docker-data/
-
-# MLflow
-mlruns/
-
 # Logs
 *.log
 logs/
 
-# Uploads (local dev)
-uploads/
-temp/
-
-# Coverage
-htmlcov/
+# Testing
+coverage/
 .coverage
-.coverage.*
-coverage.xml
+htmlcov/
+.pytest_cache/
+
+# MLflow
+mlruns/
+mlflow.db
+
+# MinIO local data
+minio-data/
+
+# Postgres data
+postgres-data/
+
+# Redis data
+redis-data/
+
+# Turbo
+.turbo/
+
+# Databases
+*.db
+*.sqlite3
+
+# OpenCode
+.opencode/
+
+# Local object storage / uploads
+.minio-data/
+backend/storage/
+
+# Frontend build caches
+frontend/v10/
+*.tsbuildinfo
+
+# Agent tool state
+.freebuff/
+.zcode/

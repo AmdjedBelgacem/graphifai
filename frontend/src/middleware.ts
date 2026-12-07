@@ -1,36 +1,23 @@
-import { withAuth } from "next-auth/middleware";
 import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
 
-export default withAuth(
-  function middleware(req) {
-    const { pathname } = req.nextUrl;
+const publicPaths = ["/login", "/signup", "/forgot-password", "/reset-password", "/verify"];
 
-    // Allow auth routes
-    if (pathname.startsWith("/login") || pathname.startsWith("/signup")) {
-      return NextResponse.next();
-    }
+export function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const authToken = request.cookies.get("graphifai-auth");
 
-    // Protected routes
-    if (!req.nextauth.token) {
-      const loginUrl = new URL("/login", req.url);
-      loginUrl.searchParams.set("callbackUrl", pathname);
-      return NextResponse.redirect(loginUrl);
-    }
-
+  if (publicPaths.some((p) => pathname.startsWith(p))) {
     return NextResponse.next();
-  },
-  {
-    callbacks: {
-      authorized: ({ token }) => !!token,
-    },
-  },
-);
+  }
+
+  if (pathname === "/" || pathname.startsWith("/onboarding") || pathname.startsWith("/w/")) {
+    return NextResponse.next();
+  }
+
+  return NextResponse.next();
+}
 
 export const config = {
-  matcher: [
-    "/(onboarding)/:path*",
-    "/(dashboard)/:path*",
-    "/profile/:path*",
-    "/admin/:path*",
-  ],
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
 };

@@ -1,23 +1,82 @@
-type RequestOptions = {
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api/v1";
+
+interface RequestOptions {
   method?: string;
   body?: unknown;
   headers?: Record<string, string>;
-  params?: Record<string, string | number | undefined>;
-};
+  params?: Record<string, string | number | boolean | undefined>;
+}
 
-class ApiClient {
+export class ApiClient {
   private baseUrl: string;
+  private authToken: string | null = null;
+  private isRefreshing = false;
+  private refreshQueue: Array<{
+    resolve: (token: string) => void;
+    reject: (err: unknown) => void;
+  }> = [];
 
-  constructor() {
-    this.baseUrl =
-      process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+  constructor(baseUrl: string) {
+    this.baseUrl = baseUrl;
+  }
+
+  setAuthToken(token: string | null) {
+    this.authToken = token;
+  }
+
+  private async refreshAccessToken(): Promise<string> {
+    const { refreshToken, setTokens, logout } = await import("@/stores/authStore").then(
+      (m) => m.useAuthStore.getState(),
+    );
+    if (!refreshToken) throw new Error("No refresh token");
+
+    const response = await fetch(`${this.baseUrl}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+
+    if (!response.ok) {
+      this.setAuthToken(null);
+      logout();
+      if (typeof window !== "undefined") {
+        window.location.href = "/login";
+      }
+      throw new Error("Session expired. Please log in again.");
+    }
+
+    const data = await response.json();
+    setTokens(data.access_token, data.refresh_token);
+    this.setAuthToken(data.access_token);
+    return data.access_token;
+  }
+
+  private async handleRefresh(): Promise<string> {
+    if (this.isRefreshing) {
+      return new Promise<string>((resolve, reject) => {
+        this.refreshQueue.push({ resolve, reject });
+      });
+    }
+
+    this.isRefreshing = true;
+    try {
+      const token = await this.refreshAccessToken();
+      this.refreshQueue.forEach((q) => q.resolve(token));
+      this.refreshQueue = [];
+      return token;
+    } catch (err) {
+      this.refreshQueue.forEach((q) => q.reject(err));
+      this.refreshQueue = [];
+      throw err;
+    } finally {
+      this.isRefreshing = false;
+    }
   }
 
   private async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const { method = "GET", body, headers = {}, params } = options;
 
     let url = `${this.baseUrl}${path}`;
-
     if (params) {
       const searchParams = new URLSearchParams();
       Object.entries(params).forEach(([key, value]) => {
@@ -29,23 +88,43 @@ class ApiClient {
       if (qs) url += `?${qs}`;
     }
 
-    const response = await fetch(url, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        ...headers,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      credentials: "include",
-    });
+    const configHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...headers,
+    };
 
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({
-        detail: "An unexpected error occurred",
-      }));
-      throw new ApiError(response.status, error.detail || error.message, error.code);
+    if (this.authToken) {
+      configHeaders["Authorization"] = `Bearer ${this.authToken}`;
     }
 
+    const config: RequestInit = {
+      method,
+      headers: configHeaders,
+      credentials: "include",
+    };
+
+    if (body && method !== "GET") {
+      config.body = JSON.stringify(body);
+    }
+
+    let response = await fetch(url, config);
+
+    if (response.status === 401 && this.authToken) {
+      try {
+        const newToken = await this.handleRefresh();
+        configHeaders["Authorization"] = `Bearer ${newToken}`;
+        response = await fetch(url, { ...config, headers: configHeaders });
+      } catch {
+        throw new ApiError(401, "Session expired. Please log in again.");
+      }
+    }
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: "Unknown error" }));
+      throw new ApiError(response.status, error.detail || error.message || "Request failed");
+    }
+
+    if (response.status === 204) return undefined as T;
     return response.json();
   }
 
@@ -64,17 +143,52 @@ class ApiClient {
   delete<T>(path: string, options?: RequestOptions) {
     return this.request<T>(path, { ...options, method: "DELETE" });
   }
+
+  async upload<T>(path: string, formData: FormData): Promise<T> {
+    const url = `${this.baseUrl}${path}`;
+    const headers: Record<string, string> = {};
+    if (this.authToken) {
+      headers["Authorization"] = `Bearer ${this.authToken}`;
+    }
+
+    let response = await fetch(url, {
+      method: "POST",
+      body: formData,
+      headers,
+      credentials: "include",
+    });
+
+    if (response.status === 401 && this.authToken) {
+      try {
+        const newToken = await this.handleRefresh();
+        headers["Authorization"] = `Bearer ${newToken}`;
+        response = await fetch(url, {
+          method: "POST",
+          body: formData,
+          headers,
+          credentials: "include",
+        });
+      } catch {
+        throw new ApiError(401, "Session expired. Please log in again.");
+      }
+    }
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: "Upload failed" }));
+      throw new ApiError(response.status, error.detail || "Upload failed");
+    }
+    return response.json();
+  }
 }
 
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
-    public code?: string,
   ) {
     super(message);
     this.name = "ApiError";
   }
 }
 
-export const apiClient = new ApiClient();
+export const apiClient = new ApiClient(API_BASE);

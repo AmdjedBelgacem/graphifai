@@ -1,8 +1,7 @@
 #!/bin/bash
-set -euo pipefail
+set -e
 
+echo "Running database migration..."
 cd "$(dirname "$0")/../backend"
-
-echo "Running database migrations..."
 alembic upgrade head
-echo "Migrations complete!"
+echo "Migration complete."

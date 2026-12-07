@@ -1,25 +1,67 @@
 import type { NextConfig } from "next";
 
+const API_PROXY_TARGET = process.env.API_PROXY_TARGET || "http://localhost:3401";
+
+const securityHeaders = [
+  {
+    key: "X-DNS-Prefetch-Control",
+    value: "on",
+  },
+  {
+    key: "Strict-Transport-Security",
+    value: "max-age=63072000; includeSubDomains; preload",
+  },
+  {
+    key: "X-Content-Type-Options",
+    value: "nosniff",
+  },
+  {
+    key: "X-Frame-Options",
+    value: "SAMEORIGIN",
+  },
+  {
+    key: "X-XSS-Protection",
+    value: "1; mode=block",
+  },
+  {
+    key: "Referrer-Policy",
+    value: "strict-origin-when-cross-origin",
+  },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), microphone=(), geolocation=()",
+  },
+];
+
 const nextConfig: NextConfig = {
-  experimental: {
-    turbo: {},
+  transpilePackages: ["recharts"],
+  turbopack: {
+    root: process.cwd(),
   },
   images: {
     remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "**.graphifai.com",
-      },
+      { protocol: "https", hostname: "**" },
     ],
+    formats: ["image/avif", "image/webp"],
+  },
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: securityHeaders,
+      },
+    ];
   },
   async rewrites() {
     return [
       {
         source: "/api/:path*",
-        destination: `${process.env.NEXT_PUBLIC_API_URL}/:path*`,
+        destination: `${API_PROXY_TARGET}/api/:path*`,
       },
     ];
   },
+  poweredByHeader: false,
+  reactStrictMode: true,
 };
 
 export default nextConfig;

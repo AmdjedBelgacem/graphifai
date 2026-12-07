@@ -1,8 +1,10 @@
-FROM python:3.14-slim
+FROM python:3.12-slim
 
-RUN pip install --no-cache-dir mlflow==2.20.0 boto3==1.38.0 psycopg2-binary==2.9.10
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
 
 EXPOSE 5000
 
-ENTRYPOINT ["mlflow", "server"]
-CMD ["--host", "0.0.0.0", "--port", "5000"]
+CMD ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000"]

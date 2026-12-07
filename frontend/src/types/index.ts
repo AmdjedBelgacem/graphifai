@@ -1,72 +1,123 @@
+export interface UserPreferences {
+  timezone?: string; // IANA zone name
+  notifications?: Record<string, boolean>;
+}
+
 export interface User {
   id: string;
   email: string;
-  display_name: string;
-  avatar_url?: string;
-  is_active: boolean;
-  is_superuser: boolean;
-  created_at: string;
-  updated_at: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isActive: boolean;
+  isVerified: boolean;
+  llmBaseUrl?: string | null;
+  llmModel?: string | null;
+  llmApiKeySet?: boolean;
+  preferences?: UserPreferences;
 }
 
 export interface Workspace {
   id: string;
   name: string;
   slug: string;
-  description?: string;
-  workspace_type: "public" | "private";
-  owner_id: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface Membership {
-  id: string;
-  user_id: string;
-  workspace_id: string;
-  role: "owner" | "admin" | "modeler" | "analyst" | "viewer";
-  joined_at: string;
-  user?: User;
+  description: string | null;
+  workspaceType: "public" | "private";
+  ownerId: string;
+  memberCount: number;
+  role?: string;
 }
 
 export interface Dataset {
   id: string;
-  workspace_id: string;
-  uploader_id: string;
   name: string;
-  original_filename: string;
-  file_format: string;
-  file_size_bytes: number;
-  row_count?: number;
-  column_count?: number;
-  is_training: boolean;
+  originalFilename: string;
+  fileFormat: string;
+  fileSizeBytes: number;
+  rowCount: number | null;
+  columnCount: number | null;
   status: "pending" | "running" | "completed" | "failed";
-  created_at: string;
-  updated_at: string;
+  isTraining: boolean;
 }
 
-export interface ModelRecord {
+export interface MLModel {
   id: string;
-  workspace_id: string;
   name: string;
   version: number;
-  task: "regression" | "classification";
-  target_column: string;
   algorithm: string;
+  task: "regression" | "classification";
+  targetColumn: string;
   metrics: Record<string, number>;
-  is_deployed: boolean;
   status: "pending" | "running" | "completed" | "failed";
-  created_at: string;
-  updated_at: string;
+  isDeployed: boolean;
+  bestModelName?: string;
+  ensembleModels?: string[];
+  automlDetails?: {
+    engine: string;
+    best_model: string;
+    num_models_tried: number;
+    leaderboard?: Array<Record<string, unknown>>;
+    time_budget: number;
+  };
+  dateColumn?: string | null;
+  forecastHorizon?: number | null;
 }
 
-export interface PredictionBatch {
+export interface DatasetVersion {
   id: string;
-  model_id: string;
-  name?: string;
-  row_count?: number;
-  status: "pending" | "running" | "completed" | "failed";
-  created_at: string;
+  datasetId: string;
+  versionNumber: number;
+  fileFormat: string;
+  fileSizeBytes: number | null;
+  rowCount: number | null;
+  columnCount: number | null;
+  columnsMeta: any;
+  hashSha256: string | null;
+  changeSummary: string | null;
+  createdAt: string;
+}
+
+export interface VersionDiff {
+  versionA: number;
+  versionB: number;
+  rowCountChanged: number | null;
+  columnCountChanged: number | null;
+  columnsAdded: string[];
+  columnsRemoved: string[];
+  columnsChanged: string[];
+  profileChanges: Record<string, { before: any; after: any }>;
+}
+
+export interface Notification {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  type: "training_complete" | "prediction_ready" | "dataset_processed" | "member_joined";
+  title: string;
+  body: string;
+  data: Record<string, unknown> | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface PipelineSchedule {
+  id: string;
+  modelId: string;
+  name: string;
+  scheduleType: "training" | "prediction";
+  cronExpression: string;
+  config: Record<string, unknown>;
+  isActive: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export interface Prediction {
+  id: string;
+  inputData: Record<string, unknown>;
+  outputData: Record<string, unknown>;
+  confidence: number | null;
 }
 
 export interface PaginatedResponse<T> {
@@ -76,9 +127,4 @@ export interface PaginatedResponse<T> {
     offset: number;
     limit: number;
   };
-}
-
-export interface ApiError {
-  detail: string;
-  code?: string;
 }

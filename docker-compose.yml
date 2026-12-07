@@ -11,15 +11,15 @@ services:
     image: postgres:18.4
     container_name: graphifai-db
     environment:
-      POSTGRES_DB: ${DB_NAME:-graphifai}
-      POSTGRES_USER: ${DB_USER:-graphifai}
+      POSTGRES_DB: graphifai
+      POSTGRES_USER: graphifai
       POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-graphifai}"]
+      test: ["CMD-SHELL", "pg_isready -U graphifai"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -68,10 +68,8 @@ services:
       dockerfile: Dockerfile
     container_name: graphifai-api
     environment:
-      ENVIRONMENT: ${ENVIRONMENT:-development}
-      DEBUG: ${DEBUG:-true}
-      DATABASE_URL: postgresql+asyncpg://${DB_USER:-graphifai}:${DB_PASSWORD:-changeme}@postgres:5432/${DB_NAME:-graphifai}
-      DATABASE_URL_SYNC: postgresql://${DB_USER:-graphifai}:${DB_PASSWORD:-changeme}@postgres:5432/${DB_NAME:-graphifai}
+      DATABASE_URL: postgresql+asyncpg://graphifai:${DB_PASSWORD:-changeme}@postgres:5432/graphifai
+      DATABASE_URL_SYNC: postgresql://graphifai:${DB_PASSWORD:-changeme}@postgres:5432/graphifai
       REDIS_URL: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/0
       CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/1
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/2
@@ -82,8 +80,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-super-secret-key-change-in-prod}
       MLFLOW_TRACKING_URI: http://mlflow:5000
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.x.ai/v1}
-      LLM_MODEL: ${LLM_MODEL:-grok-3}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      CORS_ORIGINS: '["http://localhost:3000","http://localhost:8000"]'
     depends_on:
       postgres:
         condition: service_healthy
@@ -107,9 +105,8 @@ services:
       dockerfile: Dockerfile
     container_name: graphifai-worker
     environment:
-      ENVIRONMENT: ${ENVIRONMENT:-development}
-      DATABASE_URL: postgresql+asyncpg://${DB_USER:-graphifai}:${DB_PASSWORD:-changeme}@postgres:5432/${DB_NAME:-graphifai}
-      DATABASE_URL_SYNC: postgresql://${DB_USER:-graphifai}:${DB_PASSWORD:-changeme}@postgres:5432/${DB_NAME:-graphifai}
+      DATABASE_URL: postgresql+asyncpg://graphifai:${DB_PASSWORD:-changeme}@postgres:5432/graphifai
+      DATABASE_URL_SYNC: postgresql://graphifai:${DB_PASSWORD:-changeme}@postgres:5432/graphifai
       REDIS_URL: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/0
       CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/1
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/2
@@ -119,13 +116,15 @@ services:
       S3_BUCKET: graphifai
       JWT_SECRET: ${JWT_SECRET:-super-secret-key-change-in-prod}
       MLFLOW_TRACKING_URI: http://mlflow:5000
-      CELERY_WORKER_CONCURRENCY: ${CELERY_WORKERS:-4}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      CELERY_WORKER_CONCURRENCY: ${CELERY_WORKERS:-2}
     depends_on:
       - backend
       - redis
     volumes:
       - ./backend:/app
-    command: celery -A app.tasks.celery_app worker -l info -c ${CELERY_WORKERS:-4} --max-tasks-per-child=10
+    command: celery -A app.tasks.celery_app worker -l info -c ${CELERY_WORKERS:-2} --max-tasks-per-child=10
     logging: *default-logging
     restart: unless-stopped
 
@@ -133,37 +132,52 @@ services:
     image: ghcr.io/mlflow/mlflow:v2.20.0
     container_name: graphifai-mlflow
     environment:
-      MLFLOW_TRACKING_URI: postgresql://${DB_USER:-graphifai}:${DB_PASSWORD:-changeme}@postgres:5432/mlflow
+      MLFLOW_TRACKING_URI: postgresql://graphifai:${DB_PASSWORD:-changeme}@postgres:5432/mlflow
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-minioadmin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:-minioadmin}
-      MLFLOW_ARTIFACT_ROOT: s3://graphifai-mlflow/
     depends_on:
-      postgres:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
+      - postgres
+      - minio
     ports:
       - "5000:5000"
     command: >
-      mlflow server
-      --host 0.0.0.0 --port 5000
-      --backend-store-uri postgresql://${DB_USER:-graphifai}:${DB_PASSWORD:-changeme}@postgres:5432/mlflow
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri postgresql://graphifai:${DB_PASSWORD:-changeme}@postgres:5432/mlflow
       --default-artifact-root s3://graphifai-mlflow/
       --artifacts-destination s3://graphifai-mlflow/
     logging: *default-logging
     restart: unless-stopped
 
+  minio-init:
+    image: minio/mc:latest
+    container_name: graphifai-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      sleep 3 &&
+      mc alias set local http://minio:9000 ${MINIO_ACCESS_KEY:-minioadmin} ${MINIO_SECRET_KEY:-minioadmin} &&
+      mc mb -p local/graphifai &&
+      mc mb -p local/graphifai-mlflow &&
+      echo 'Buckets created successfully' &&
+      exit 0
+      "
+    logging: *default-logging
+    restart: "no"
+
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${API_URL:-http://localhost:8000/api/v1}
+        NEXT_PUBLIC_WS_URL: ${WS_URL:-ws://localhost:8000/ws}
     container_name: graphifai-frontend
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       NEXT_PUBLIC_API_URL: ${API_URL:-http://localhost:8000/api/v1}
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-nextauth-secret}
-      NEXTAUTH_URL: ${FRONTEND_URL:-http://localhost:3000}
     depends_on:
       - backend
     ports:
