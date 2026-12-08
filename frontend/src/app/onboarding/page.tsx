@@ -2,14 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
-import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Field, TextInput } from "@/components/workbench";
+import { AuthPanel } from "@/components/auth/AuthPanel";
 import { Plus, Users, ArrowRight, LogIn, FolderOpen } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
-import { toast } from "sonner";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -48,142 +46,73 @@ export default function OnboardingPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <div className="mx-auto max-w-3xl space-y-8 text-center">
-        {/* Logo */}
-        <div className="flex flex-col items-center space-y-2">
-          <div className="h-12 w-12 rounded-2xl bg-foreground flex items-center justify-center">
-            <span className="text-lg font-bold text-background">G</span>
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            Welcome to Graphifai
-          </h1>
-          <p className="text-sm text-muted-foreground max-w-sm">
-            Get started by selecting an existing workspace or creating a new one.
-          </p>
-        </div>
-
-        {/* Existing Workspaces */}
+    <AuthPanel
+      title="Welcome to Graphifai"
+      description="Get started by selecting an existing workspace or creating a new one."
+    >
+      <div className="space-y-6">
+        {/* Existing workspaces */}
         {existingWorkspaces.length > 0 && (
-          <div className="space-y-3 text-left">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider text-center">
-              Your Workspaces
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <p className="text-subhead font-medium text-foreground">Your workspaces</p>
+            <div className="-mx-2 divide-y divide-separator">
               {existingWorkspaces.map((ws) => (
                 <button
                   key={ws.id}
+                  type="button"
                   onClick={() => handleJoinExisting(ws.slug)}
-                  className="flex items-center gap-3 rounded-xl border border-border/50 bg-card p-4 text-left transition-smooth hover:border-foreground/20 hover:shadow-md group"
+                  className="group flex w-full items-center gap-3 rounded-[9px] px-2 py-2.5 text-left transition-colors hover:bg-fill"
                 >
-                  <div className="h-10 w-10 rounded-lg bg-muted flex items-center justify-center shrink-0 group-hover:bg-foreground/5 transition-smooth">
-                    <FolderOpen className="h-5 w-5 text-muted-foreground group-hover:text-foreground transition-smooth" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-foreground truncate">
-                      {ws.name}
-                    </p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      /w/{ws.slug}
-                    </p>
-                  </div>
-                  <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-foreground transition-smooth shrink-0" />
+                  <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-callout font-medium text-foreground">{ws.name}</span>
+                    <span className="block truncate text-subhead text-muted-foreground">/w/{ws.slug}</span>
+                  </span>
+                  <ArrowRight
+                    className="h-4 w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
+                    aria-hidden="true"
+                  />
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        {/* Enter Workspace Slug */}
-        <div className="space-y-3">
-          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-            Or enter a workspace slug
-          </p>
-          <div className="flex gap-2 max-w-sm mx-auto">
-            <div className="flex items-center gap-1 flex-1 rounded-lg border border-border/50 bg-card px-3">
-              <span className="text-sm text-muted-foreground select-none">/w/</span>
-              <input
+        {/* Enter a workspace slug */}
+        <Field label="Or enter a workspace slug" htmlFor="workspace-slug">
+          <div className="flex gap-2">
+            <div className="relative min-w-0 flex-1">
+              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 select-none text-callout text-muted-foreground">
+                /w/
+              </span>
+              <TextInput
+                id="workspace-slug"
                 type="text"
                 value={slugInput}
                 onChange={(e) => setSlugInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleEnterSlug()}
                 placeholder="workspace-slug"
-                className="flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-muted-foreground/50"
+                className="pl-9"
               />
             </div>
-            <Button
-              onClick={handleEnterSlug}
-              disabled={!slugInput.trim()}
-              size="default"
-            >
+            <Button onClick={handleEnterSlug} disabled={!slugInput.trim()} size="icon" aria-label="Open workspace">
               <LogIn className="h-4 w-4" />
             </Button>
           </div>
-        </div>
+        </Field>
 
-        {/* Divider */}
-        <div className="relative">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-border/50" />
-          </div>
-          <div className="relative flex justify-center text-xs">
-            <span className="bg-background px-3 text-muted-foreground">or</span>
-          </div>
-        </div>
-
-        {/* Options */}
-        <div className="grid gap-4 md:grid-cols-2">
-          <Card
-            className="cursor-pointer transition-smooth hover:border-foreground/20 hover:shadow-md group"
-            onClick={() => router.push("/onboarding/create")}
-          >
-            <CardContent className="p-6">
-              <div className="flex flex-col items-center gap-4">
-                <div className="h-12 w-12 rounded-xl bg-muted flex items-center justify-center group-hover:bg-foreground/5 transition-smooth">
-                  <Plus className="h-6 w-6 text-muted-foreground group-hover:text-foreground transition-smooth" />
-                </div>
-                <div className="text-center">
-                  <h3 className="text-sm font-semibold text-foreground">
-                    Create Workspace
-                  </h3>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Start a new data science project from scratch
-                  </p>
-                </div>
-                <Button variant="outline" size="sm" className="w-full">
-                  Create
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card
-            className="cursor-pointer transition-smooth hover:border-foreground/20 hover:shadow-md group"
-            onClick={() => router.push("/onboarding/join")}
-          >
-            <CardContent className="p-6">
-              <div className="flex flex-col items-center gap-4">
-                <div className="h-12 w-12 rounded-xl bg-muted flex items-center justify-center group-hover:bg-foreground/5 transition-smooth">
-                  <Users className="h-6 w-6 text-muted-foreground group-hover:text-foreground transition-smooth" />
-                </div>
-                <div className="text-center">
-                  <h3 className="text-sm font-semibold text-foreground">
-                    Join Workspace
-                  </h3>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Join an existing workspace via invite link
-                  </p>
-                </div>
-                <Button variant="outline" size="sm" className="w-full">
-                  Join
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+        {/* Create or join */}
+        <div className="space-y-2 pt-6 hairline-t">
+          <Button className="w-full" onClick={() => router.push("/onboarding/create")}>
+            <Plus className="h-4 w-4" />
+            Create workspace
+          </Button>
+          <Button variant="secondary" className="w-full" onClick={() => router.push("/onboarding/join")}>
+            <Users className="h-4 w-4" />
+            Join with an invite code
+          </Button>
         </div>
       </div>
-    </div>
+    </AuthPanel>
   );
 }

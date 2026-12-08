@@ -7,9 +7,12 @@ from io import BytesIO
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import uploads
+from app.services.jobs import enqueue
 from app.api.deps import get_current_user, pagination_params, RBACRequire, resolve_workspace
 from app.db.session import get_db as get_db_session
 from app.models.dataset import Dataset, JobStatus
@@ -28,10 +31,25 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+class UploadUrlBody(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+
+
+@router.post("/upload-url", summary="Signed URL to send a file straight to storage (hosted deployment)")
+async def upload_url(
+    body: UploadUrlBody,
+    workspace: Workspace = Depends(resolve_workspace),
+    membership: Membership = Depends(RBACRequire("upload_data")),
+) -> dict:
+    return await uploads.signed_url(workspace.id, body.filename)
+
+
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
 async def upload_dataset(
     workspace: Workspace = Depends(resolve_workspace),
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    upload_key: str | None = Form(None, description="Instead of file: the key from /upload-url"),
+    upload_filename: str | None = Form(None),
     name: str = Form(...),
     description: str = Form(""),
     is_training: bool = Form(True),
@@ -40,17 +58,48 @@ async def upload_dataset(
     db: AsyncSession = Depends(get_db_session),
     membership: Membership = Depends(RBACRequire("upload_data")),
 ) -> DatasetUploadResponse:
-    content = await file.read()
+    if upload_key:
+        content = await uploads.read(workspace.id, upload_key)
+        filename = upload_filename or uploads.filename_of(upload_key)
+        content_type = None
+    elif file is not None:
+        content = await file.read()
+        filename, content_type = file.filename, file.content_type
+    else:
+        raise HTTPException(status_code=422, detail="Send a file.")
     if len(content) > 500 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File exceeds 500MB limit")
 
-    ext = file.filename.rsplit(".", 1)[-1].lower() if file.filename else "csv"
-    if ext not in ("csv", "parquet", "xlsx", "xls", "json"):
+    ext = filename.rsplit(".", 1)[-1].lower() if filename else "csv"
+    if ext not in ("csv", "parquet", "xlsx", "xls", "json", "zip"):
         raise HTTPException(status_code=400, detail=f"Unsupported file format: .{ext}")
+    upload_name = filename or "upload.csv"
+    if ext == "zip":
+        # A zip of class folders of images: stored as a table (image thumbnail, label, file).
+        from fastapi.concurrency import run_in_threadpool
+
+        from app.services.images import ImageError, zip_to_frame
+
+        try:
+            frame = await run_in_threadpool(zip_to_frame, content)
+        except ImageError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        content = frame.to_csv(index=False).encode()
+        ext = "csv"
+        upload_name = upload_name.rsplit(".", 1)[0] + ".csv"
+        if not description:
+            description = (f"{len(frame)} images in {frame['label'].nunique()} classes from {filename}"
+                           + (f" ({frame.attrs['skipped']} unreadable files skipped)" if frame.attrs.get("skipped") else "")
+                           + ". Predict 'label' from 'image'.")
 
     storage = StorageService()
-    s3_key = storage.generate_key(workspace.id, "datasets", file.filename or "upload.csv")
-    await storage.upload(s3_key, content, content_type=file.content_type)
+    if upload_key and ext != "zip" and upload_name == filename:
+        s3_key = upload_key  # already in storage, as is
+    else:
+        s3_key = storage.generate_key(workspace.id, "datasets", upload_name)
+        await storage.upload(s3_key, content, content_type=content_type)
+        if upload_key:
+            await storage.delete(upload_key)
 
     file_hash = StorageService.compute_hash(content)
 
@@ -65,7 +114,7 @@ async def upload_dataset(
         uploader_id=user.id,
         name=name,
         description=description or None,
-        original_filename=file.filename or "unknown",
+        original_filename=filename or "unknown",
         file_format=ext,
         file_size_bytes=len(content),
         s3_key=s3_key,
@@ -78,7 +127,7 @@ async def upload_dataset(
     await db.commit()
     await db.refresh(dataset)
 
-    analyze_dataset.delay(str(dataset.id), user_id=str(user.id))
+    await enqueue(analyze_dataset, str(dataset.id), user_id=str(user.id))
 
     return DatasetUploadResponse(
         id=dataset.id,
@@ -127,6 +176,7 @@ async def list_datasets(
                 columns_meta=d.columns_meta,
                 is_training=d.is_training,
                 status=d.status,
+                parent_dataset_id=d.parent_dataset_id,
                 created_at=d.created_at,
                 updated_at=d.updated_at,
             )
@@ -165,6 +215,8 @@ async def get_dataset(
         ai_summary=dataset.ai_summary,
         hash_sha256=dataset.hash_sha256,
         chat_history=(dataset.chat_history or {}).get("messages", []) if isinstance(dataset.chat_history, dict) else [],
+        parent_dataset_id=dataset.parent_dataset_id,
+        recipe=dataset.recipe,
         created_at=dataset.created_at,
         updated_at=dataset.updated_at,
     )
@@ -337,12 +389,30 @@ def _csv_response(df: pd.DataFrame, filename: str):
                     headers={"Content-Disposition": _attachment_header(filename)})
 
 
-@router.get("/{dataset_id}/segments", summary="Groups of similar rows (k-means)",
-            description="Picks the number of groups by silhouette (2–10) unless `k` is given; describes what sets "
-                        "each group apart and returns a 2-D map of the rows. An analysis of this file only.")
+@router.get("/{dataset_id}/quality", summary="Data-quality score and issues, each with a recipe step that fixes it")
+async def dataset_quality(
+    dataset_id: uuid.UUID,
+    workspace: Workspace = Depends(resolve_workspace),
+    db: AsyncSession = Depends(get_db_session),
+    membership: Membership = Depends(RBACRequire("view_predictions")),
+) -> dict:
+    from fastapi.concurrency import run_in_threadpool
+
+    from app.services.profiling import clean_json
+    from app.services.quality import check
+
+    _, df = await _dataset_frame(dataset_id, workspace, db)
+    return clean_json(await run_in_threadpool(check, df))
+
+
+@router.get("/{dataset_id}/segments", summary="Groups of similar rows",
+            description="`method`: kmeans (default), gmm, hierarchical, density (HDBSCAN, with noise) or dbscan (DBSCAN, eps from the k-distance knee). Picks the "
+                        "number of groups (silhouette, or BIC for gmm) unless `k` is given; describes what sets each "
+                        "group apart and returns a 2-D map of the rows. Save it via /analysis-models to score new files.")
 async def dataset_segments(
     dataset_id: uuid.UUID,
     k: int | None = Query(None, ge=2, le=8),
+    method: str = Query("kmeans", pattern="^(kmeans|gmm|hierarchical|density|dbscan)$"),
     workspace: Workspace = Depends(resolve_workspace),
     db: AsyncSession = Depends(get_db_session),
     membership: Membership = Depends(RBACRequire("view_predictions")),
@@ -353,7 +423,7 @@ async def dataset_segments(
 
     _, df = await _dataset_frame(dataset_id, workspace, db)
     try:
-        report, _ = await run_in_threadpool(find_segments, df, k)
+        report, _ = await run_in_threadpool(find_segments, df, k, method)
     except SegmentError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return report
@@ -363,6 +433,7 @@ async def dataset_segments(
 async def export_segments(
     dataset_id: uuid.UUID,
     k: int | None = Query(None, ge=2, le=8),
+    method: str = Query("kmeans", pattern="^(kmeans|gmm|hierarchical|density|dbscan)$"),
     workspace: Workspace = Depends(resolve_workspace),
     db: AsyncSession = Depends(get_db_session),
     membership: Membership = Depends(RBACRequire("export_data")),
@@ -373,7 +444,7 @@ async def export_segments(
 
     dataset, df = await _dataset_frame(dataset_id, workspace, db)
     try:
-        _, labels = await run_in_threadpool(find_segments, df, k)
+        _, labels = await run_in_threadpool(find_segments, df, k, method)
     except SegmentError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return _csv_response(df.assign(segment=labels), f"{dataset.name or 'dataset'}_segments.csv")
@@ -437,7 +508,7 @@ async def trigger_analysis(
     dataset.status = JobStatus.PENDING
     await db.commit()
 
-    analyze_dataset.delay(str(dataset.id), user_id=str(user.id))
+    await enqueue(analyze_dataset, str(dataset.id), user_id=str(user.id))
     return {"message": "Analysis pipeline started", "dataset_id": str(dataset_id)}
 
 
@@ -935,7 +1006,15 @@ async def generate_notebook(
             artifacts = cloudpickle.loads(await StorageService().download(model.model_s3_key))
             if not hasattr(artifacts.get("pipeline"), "predict"):
                 raise ValueError("old model format")
-            notebook = nb.model_notebook(dataset, model, artifacts)
+            parent, joined = None, {}
+            if dataset.parent_dataset_id and (dataset.recipe or {}).get("steps"):
+                parent = await db.get(Dataset, dataset.parent_dataset_id)
+                for step in dataset.recipe["steps"]:
+                    if isinstance(step, dict) and step.get("op") == "join":
+                        other = await db.get(Dataset, uuid.UUID(str(step.get("dataset_id"))))
+                        if other and other.workspace_id == workspace.id:
+                            joined[str(other.id)] = f"{other.name}.{other.file_format}"
+            notebook = nb.model_notebook(dataset, model, artifacts, parent=parent, joined_files=joined)
             filename = f"{model.name}_v{model.version}.ipynb"
         except Exception as e:
             if model_id is not None:
@@ -1081,20 +1160,7 @@ async def chat_about_dataset(
         "ai_summary": dataset.ai_summary or {},
     }
 
-    llm_kwargs: dict = {}
-    configs = user.llm_configs if isinstance(user.llm_configs, list) else []
-    default_cfg = next((c for c in configs if c.get("is_default")), None)
-    if default_cfg:
-        llm_kwargs["api_key"] = default_cfg["api_key"]
-        llm_kwargs["base_url"] = default_cfg["base_url"]
-        llm_kwargs["model"] = default_cfg["model"]
-    elif user.llm_api_key:
-        llm_kwargs["api_key"] = user.llm_api_key
-        if user.llm_base_url:
-            llm_kwargs["base_url"] = user.llm_base_url
-        if user.llm_model:
-            llm_kwargs["model"] = user.llm_model
-
+    llm_kwargs: dict = _resolve_llm_kwargs(user)
     llm = LLMService(**llm_kwargs)
     reply = await llm.chat_about_dataset(request.message, dataset_context, history, df=df)
 

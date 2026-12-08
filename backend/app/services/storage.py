@@ -18,6 +18,95 @@ except ImportError:
     HAS_S3 = False
 
 
+class SupabaseStorage:
+    """Supabase Storage over its REST API, with the service-role key the Vercel integration
+    injects (never sent to browsers). Used on the hosted deployment only; there is no local-disk
+    fallback there (the function filesystem is read-only and thrown away)."""
+
+    def __init__(self):
+        if not (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY):
+            raise RuntimeError("Supabase Storage is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).")
+        self.base = settings.SUPABASE_URL.rstrip("/") + "/storage/v1"
+        self.bucket = settings.SUPABASE_BUCKET
+        key = settings.SUPABASE_SERVICE_ROLE_KEY
+        self.headers = {"Authorization": f"Bearer {key}", "apikey": key}
+
+    def _client(self, timeout: float = 60.0):
+        import httpx
+
+        return httpx.AsyncClient(headers=self.headers, timeout=timeout)
+
+    @staticmethod
+    def _quote(key: str) -> str:
+        from urllib.parse import quote
+
+        return quote(key, safe="/")
+
+    async def ensure_bucket(self) -> None:
+        async with self._client() as c:
+            r = await c.get(f"{self.base}/bucket/{self.bucket}")
+            if r.status_code == 200:
+                return
+            r = await c.post(f"{self.base}/bucket", json={
+                "id": self.bucket, "name": self.bucket, "public": False,
+                "file_size_limit": settings.SUPABASE_MAX_UPLOAD_MB * 1024 * 1024,
+            })
+            if r.status_code not in (200, 201) and "already exists" not in r.text.lower():
+                raise RuntimeError(f"Could not create the storage bucket: {r.status_code} {r.text[:200]}")
+
+    async def upload(self, key: str, data: bytes, content_type: str | None = None) -> str:
+        async with self._client(timeout=120.0) as c:
+            r = await c.post(f"{self.base}/object/{self.bucket}/{self._quote(key)}", content=data,
+                             headers={"content-type": content_type or "application/octet-stream", "x-upsert": "true"})
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"Storage upload failed: {r.status_code} {r.text[:200]}")
+        return key
+
+    async def download(self, key: str) -> bytes:
+        async with self._client(timeout=120.0) as c:
+            r = await c.get(f"{self.base}/object/authenticated/{self.bucket}/{self._quote(key)}")
+        if r.status_code in (400, 404):
+            raise FileNotFoundError(f"Storage key not found: {key}")
+        if r.status_code != 200:
+            raise RuntimeError(f"Storage download failed: {r.status_code} {r.text[:200]}")
+        return r.content
+
+    async def size(self, key: str) -> int | None:
+        async with self._client() as c:
+            r = await c.head(f"{self.base}/object/authenticated/{self.bucket}/{self._quote(key)}")
+        if r.status_code != 200:
+            return None
+        return int(r.headers.get("content-length") or 0)
+
+    async def delete(self, key: str) -> None:
+        async with self._client() as c:
+            await c.request("DELETE", f"{self.base}/object/{self.bucket}", json={"prefixes": [key]})
+
+    async def list_files(self, prefix: str) -> list[str]:
+        async with self._client() as c:
+            r = await c.post(f"{self.base}/object/list/{self.bucket}",
+                             json={"prefix": prefix.rstrip("/"), "limit": 1000})
+        if r.status_code != 200:
+            return []
+        base = prefix.rstrip("/")
+        return [f"{base}/{item['name']}" for item in r.json() if item.get("id")]
+
+    async def signed_upload(self, key: str) -> str:
+        """A URL the browser PUTs the file to (valid two hours, once)."""
+        async with self._client() as c:
+            r = await c.post(f"{self.base}/object/upload/sign/{self.bucket}/{self._quote(key)}")
+        if r.status_code != 200:
+            raise RuntimeError(f"Could not sign the upload: {r.status_code} {r.text[:200]}")
+        return self.base + r.json()["url"]
+
+    async def signed_download(self, key: str, expires_in: int) -> str:
+        async with self._client() as c:
+            r = await c.post(f"{self.base}/object/sign/{self.bucket}/{self._quote(key)}", json={"expiresIn": expires_in})
+        if r.status_code != 200:
+            raise RuntimeError(f"Could not sign the download: {r.status_code} {r.text[:200]}")
+        return self.base + r.json()["signedURL"]
+
+
 class StorageService:
     LOCAL_STORAGE_DIR = Path(settings.BASE_DIR) / "storage"
 
@@ -83,6 +172,8 @@ class StorageService:
         content_type: str | None = None,
         metadata: dict | None = None,
     ) -> str:
+        if settings.hosted:
+            return await SupabaseStorage().upload(key, data, content_type)
         if await self._use_local_storage() or self._using_local:
             await self._ensure_local()
             path = self._local_path(key)
@@ -111,6 +202,8 @@ class StorageService:
         return key
 
     async def download(self, key: str) -> bytes:
+        if settings.hosted:
+            return await SupabaseStorage().download(key)
         if self._using_local or not HAS_S3:
             path = self._local_path(key)
             if path.exists():
@@ -121,6 +214,8 @@ class StorageService:
             return await response["Body"].read()
 
     async def delete(self, key: str) -> None:
+        if settings.hosted:
+            return await SupabaseStorage().delete(key)
         if self._using_local or not HAS_S3:
             path = self._local_path(key)
             if path.exists():
@@ -130,6 +225,8 @@ class StorageService:
             await s3.delete_object(Bucket=self.bucket, Key=key)
 
     async def list_files(self, prefix: str) -> list[str]:
+        if settings.hosted:
+            return await SupabaseStorage().list_files(prefix)
         if self._using_local or not HAS_S3:
             base = self.LOCAL_STORAGE_DIR / prefix
             if base.exists():
@@ -172,6 +269,8 @@ class StorageService:
         return hashlib.sha256(data).hexdigest()
 
     async def get_public_url(self, key: str) -> str:
+        if settings.hosted:  # avatars and logos: a long-lived signed link (the bucket is private)
+            return await SupabaseStorage().signed_download(key, 10 * 365 * 86400)
         if self._using_local or not HAS_S3:
             return f"/api/v1/storage/{key}"
         async with await self._get_client() as s3:

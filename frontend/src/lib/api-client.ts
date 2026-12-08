@@ -24,6 +24,21 @@ export class ApiClient {
     this.authToken = token;
   }
 
+  /**
+   * The token to send. Until AuthSync hands one over (its effect runs after the
+   * first children's effects), fall back to the persisted auth store, so the
+   * first requests of a page load are not sent without a token and 401.
+   */
+  private currentToken(): string | null {
+    if (this.authToken) return this.authToken;
+    if (typeof window === "undefined") return null;
+    try {
+      return JSON.parse(window.localStorage.getItem("graphifai-auth") || "null")?.state?.accessToken ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   private async refreshAccessToken(): Promise<string> {
     const { refreshToken, setTokens, logout } = await import("@/stores/authStore").then(
       (m) => m.useAuthStore.getState(),
@@ -93,8 +108,9 @@ export class ApiClient {
       ...headers,
     };
 
-    if (this.authToken) {
-      configHeaders["Authorization"] = `Bearer ${this.authToken}`;
+    const sentToken = this.currentToken();
+    if (sentToken) {
+      configHeaders["Authorization"] = `Bearer ${sentToken}`;
     }
 
     const config: RequestInit = {
@@ -109,7 +125,7 @@ export class ApiClient {
 
     let response = await fetch(url, config);
 
-    if (response.status === 401 && this.authToken) {
+    if (response.status === 401 && sentToken) {
       try {
         const newToken = await this.handleRefresh();
         configHeaders["Authorization"] = `Bearer ${newToken}`;
@@ -136,6 +152,10 @@ export class ApiClient {
     return this.request<T>(path, { ...options, method: "POST" });
   }
 
+  put<T>(path: string, options?: RequestOptions) {
+    return this.request<T>(path, { ...options, method: "PUT" });
+  }
+
   patch<T>(path: string, options?: RequestOptions) {
     return this.request<T>(path, { ...options, method: "PATCH" });
   }
@@ -147,8 +167,9 @@ export class ApiClient {
   async upload<T>(path: string, formData: FormData): Promise<T> {
     const url = `${this.baseUrl}${path}`;
     const headers: Record<string, string> = {};
-    if (this.authToken) {
-      headers["Authorization"] = `Bearer ${this.authToken}`;
+    const sentToken = this.currentToken();
+    if (sentToken) {
+      headers["Authorization"] = `Bearer ${sentToken}`;
     }
 
     let response = await fetch(url, {
@@ -158,7 +179,7 @@ export class ApiClient {
       credentials: "include",
     });
 
-    if (response.status === 401 && this.authToken) {
+    if (response.status === 401 && sentToken) {
       try {
         const newToken = await this.handleRefresh();
         headers["Authorization"] = `Bearer ${newToken}`;

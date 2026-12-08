@@ -10,5 +10,8 @@ from app.models.notification import Notification
 from app.models.pipeline_schedule import PipelineSchedule
 from app.models.prediction import Prediction, PredictionBatch
 from app.models.audit import AuditLog
+from app.models.monitoring import MonitoringReport
+from app.models.analysis_model import AnalysisModel
+from app.models.competition import Competition
 
 Base  # import to register models

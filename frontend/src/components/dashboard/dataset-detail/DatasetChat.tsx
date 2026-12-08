@@ -3,28 +3,11 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ArrowUp, Check, ChevronDown, Copy, Loader2, MessageSquare, RefreshCw, Trash2 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { humanizeColumnName } from "@/lib/utils";
-import {
-  Send,
-  Copy,
-  Check,
-  Trash2,
-  RefreshCw,
-  Loader2,
-  Bot,
-  User,
-  ChevronDown,
-  ChevronUp,
-  Sparkles,
-  AlertCircle,
-  MessageSquare,
-  ChevronDownCircle,
-  Clock,
-  Terminal,
-} from "lucide-react";
+import { Notice } from "@/components/workbench";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -50,130 +33,60 @@ interface DatasetChatProps {
   chatHistory: ChatMessage[];
 }
 
-function CodeBlock({ className, children, ...props }: any) {
-  const match = /language-(\w+)/.exec(className || "");
-  const language = match ? match[1] : "";
-  const code = String(children).replace(/\n$/, "");
+function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(code);
+  const copy = useCallback(() => {
+    navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
-  };
-
+  }, [text]);
   return (
-    <div className="group relative my-2 rounded-xl overflow-hidden border border-border/20 bg-[#0d1117] dark:bg-[#0d1117]">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#161b22] border-b border-white/5">
-        <div className="flex items-center gap-1.5">
-          <Terminal className="h-3 w-3 text-muted-foreground/50" />
-          <span className="text-[10px] text-muted-foreground/50 font-mono">
-            {language || "code"}
-          </span>
-        </div>
-        <button
-          onClick={handleCopy}
-          className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-muted-foreground/40 hover:text-muted-foreground/80 hover:bg-white/5 transition-all"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3 w-3 text-emerald-400" />
-              <span className="text-emerald-400">Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy className="h-3 w-3" />
-              Copy
-            </>
-          )}
-        </button>
-      </div>
-      <div className="overflow-x-auto p-3 text-[12px] leading-relaxed">
-        <code className="text-gray-200 font-mono text-[12px] leading-relaxed">{code}</code>
-      </div>
-    </div>
-  );
-}
-
-function InlineCode({ children, ...props }: any) {
-  return (
-    <code className="inline rounded-md bg-muted/60 px-1.5 py-0.5 text-[11px] font-mono text-foreground border border-border/30" {...props}>
-      {children}
-    </code>
+    <button onClick={copy} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-subhead text-muted-foreground hover:bg-fill hover:text-foreground" title={label}>
+      {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+      {copied ? "Copied" : label}
+    </button>
   );
 }
 
 function MarkdownContent({ content }: { content: string }) {
   return (
-    <div className="prose prose-sm dark:prose-invert max-w-none text-[12px] leading-relaxed">
+    <div className="max-w-none text-callout leading-relaxed text-foreground">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           code({ className, children, ...props }) {
-            const match = /language-(\w+)/.exec(className || "");
-            const isInline = !match && !className;
-            if (isInline) {
-              return <InlineCode {...props}>{children}</InlineCode>;
+            const isBlock = /language-(\w+)/.test(className || "");
+            const code = String(children).replace(/\n$/, "");
+            if (!isBlock && !className) {
+              return <code className="rounded-[5px] bg-fill px-1.5 py-0.5 font-mono text-[0.92em]" {...props}>{children}</code>;
             }
-            return <CodeBlock className={className} {...props}>{children}</CodeBlock>;
-          },
-          p({ children }) {
-            return <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>;
-          },
-          ul({ children }) {
-            return <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>;
-          },
-          ol({ children }) {
-            return <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>;
-          },
-          li({ children }) {
-            return <li className="text-[12px] leading-relaxed">{children}</li>;
-          },
-          h1({ children }) {
-            return <h1 className="text-base font-bold mt-3 mb-1.5">{children}</h1>;
-          },
-          h2({ children }) {
-            return <h2 className="text-[14px] font-bold mt-3 mb-1.5">{children}</h2>;
-          },
-          h3({ children }) {
-            return <h3 className="text-[13px] font-semibold mt-2 mb-1">{children}</h3>;
-          },
-          strong({ children }) {
-            return <strong className="font-semibold text-foreground">{children}</strong>;
-          },
-          table({ children }) {
             return (
-              <div className="overflow-x-auto my-2 rounded-lg border border-border/20">
-                <table className="min-w-full text-[11px] divide-y divide-border/20">{children}</table>
-              </div>
+              <span className="my-2 block overflow-hidden rounded-[10px] bg-background ring-1 ring-separator">
+                <span className="flex items-center justify-between px-3 py-1 hairline-b">
+                  <span className="font-mono text-[11px] text-muted-foreground">{/language-(\w+)/.exec(className || "")?.[1] ?? "code"}</span>
+                  <CopyButton text={code} />
+                </span>
+                <code className="block overflow-x-auto whitespace-pre p-3 font-mono text-subhead">{code}</code>
+              </span>
             );
           },
-          thead({ children }) {
-            return <thead className="bg-muted/30">{children}</thead>;
-          },
-          th({ children }) {
-            return <th className="px-3 py-2 text-left font-semibold text-muted-foreground">{children}</th>;
-          },
-          td({ children }) {
-            return <td className="px-3 py-1.5 border-t border-border/10">{children}</td>;
-          },
-          blockquote({ children }) {
-            return (
-              <blockquote className="border-l-2 border-primary/30 pl-3 my-2 text-muted-foreground italic">
-                {children}
-              </blockquote>
-            );
-          },
-          hr() {
-            return <hr className="my-3 border-border/20" />;
-          },
-          a({ href, children }) {
-            return (
-              <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2 hover:text-primary/80">
-                {children}
-              </a>
-            );
-          },
+          p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
+          ul: ({ children }) => <ul className="mb-2 list-disc space-y-1 pl-5">{children}</ul>,
+          ol: ({ children }) => <ol className="mb-2 list-decimal space-y-1 pl-5">{children}</ol>,
+          h1: ({ children }) => <h3 className="mt-3 mb-1.5 text-section">{children}</h3>,
+          h2: ({ children }) => <h3 className="mt-3 mb-1.5 text-section">{children}</h3>,
+          h3: ({ children }) => <h4 className="mt-2 mb-1 text-callout font-semibold">{children}</h4>,
+          strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+          table: ({ children }) => (
+            <span className="my-2 block overflow-x-auto rounded-[10px] ring-1 ring-separator">
+              <table className="min-w-full text-subhead">{children}</table>
+            </span>
+          ),
+          th: ({ children }) => <th className="bg-background px-3 py-1.5 text-left font-medium text-muted-foreground">{children}</th>,
+          td: ({ children }) => <td className="px-3 py-1.5 shadow-[inset_0_0.5px_0_var(--separator)]">{children}</td>,
+          blockquote: ({ children }) => <blockquote className="my-2 border-l-2 border-separator pl-3 text-muted-foreground">{children}</blockquote>,
+          hr: () => <hr className="my-3 border-separator" />,
+          a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-link hover:underline">{children}</a>,
         }}
       >
         {content}
@@ -213,59 +126,6 @@ function formatConvTime(ts: string): string {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }, [text]);
-  return (
-    <button
-      onClick={handleCopy}
-      className="p-1 rounded hover:bg-white/10 text-muted-foreground/30 hover:text-muted-foreground/70 transition-all"
-      title="Copy message"
-    >
-      {copied ? (
-        <Check className="h-3 w-3 text-emerald-400" />
-      ) : (
-        <Copy className="h-3 w-3" />
-      )}
-    </button>
-  );
-}
-
-function TypingIndicator() {
-  return (
-    <div className="flex gap-2 justify-start px-4">
-      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary/20 to-primary/5 ring-1 ring-primary/10">
-        <Bot className="h-3.5 w-3.5 text-primary" />
-      </div>
-      <div className="rounded-2xl px-4 py-3 bg-muted/20 border border-border/20">
-        <div className="flex items-center gap-1.5">
-          <span className="flex gap-1">
-            <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40 animate-bounce" style={{ animationDelay: "0ms" }} />
-            <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40 animate-bounce" style={{ animationDelay: "150ms" }} />
-            <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40 animate-bounce" style={{ animationDelay: "300ms" }} />
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ScrollToBottom({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-3 flex items-center gap-1 rounded-full border border-border/40 bg-background/90 backdrop-blur-sm px-3 py-1.5 text-[10px] text-muted-foreground shadow-sm hover:shadow-md hover:text-foreground transition-all"
-    >
-      <ChevronDownCircle className="h-3 w-3" />
-      Scroll to latest
-    </button>
-  );
-}
-
 export function DatasetChat({
   slug,
   datasetId,
@@ -279,7 +139,6 @@ export function DatasetChat({
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [summaryOpen, setSummaryOpen] = useState(false);
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -360,257 +219,115 @@ export function DatasetChat({
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0 relative">
-      {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-border/30 bg-gradient-to-r from-card to-muted/10">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-primary/20 to-primary/5 ring-1 ring-primary/10">
-            <MessageSquare className="h-3.5 w-3.5 text-primary" />
-          </div>
-          <div>
-            <span className="text-[12px] font-semibold text-foreground">Dataset Chat</span>
-            <p className="text-[9px] text-muted-foreground/50 leading-none mt-0.5">
-              Ask questions about your data
-            </p>
-          </div>
-          <Badge
-            variant="outline"
-            className="text-[7px] px-1 py-0 h-3 text-muted-foreground uppercase tracking-wider border-border/30 ml-1"
-          >
-            LLM
-          </Badge>
-        </div>
-        <div className="flex items-center gap-0.5">
-          {messages.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-[10px] text-muted-foreground/60 hover:text-foreground"
-              onClick={clearChat}
-            >
-              <Trash2 className="h-3 w-3 mr-1" />
-              Clear
-            </Button>
-          )}
-        </div>
+    <div className="relative flex h-[min(68dvh,720px)] min-h-[420px] flex-col overflow-hidden rounded-[12px] bg-card ring-1 ring-separator">
+      <div className="flex items-center justify-between gap-2 px-4 py-2 hairline-b">
+        <p className="text-subhead text-muted-foreground">
+          Answers come from the full data through read-only queries{summary?.is_fallback ? " · no AI provider set, answers are limited" : ""}.
+        </p>
+        {messages.length > 0 && (
+          <Button variant="ghost" size="sm" onClick={clearChat}>
+            <Trash2 className="h-3.5 w-3.5" />
+            Clear
+          </Button>
+        )}
       </div>
 
-      {/* Scrollable content */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto min-h-0 scroll-smooth"
-      >
-        {/* Collapsible summary */}
-        {summary?.summary && (
-          <div className="mx-3 mt-3">
-            <button
-              onClick={() => setSummaryOpen(!summaryOpen)}
-              className="flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg bg-gradient-to-r from-primary/5 to-transparent border border-primary/10 hover:border-primary/20 transition-all"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span className="text-[11px] font-semibold text-foreground">
-                Dataset Summary
-              </span>
-              {summary.is_fallback && (
-                <Badge
-                  variant="outline"
-                  className="text-[7px] px-1 py-0 h-2.5 text-amber-500 border-amber-500/30 ml-0.5 uppercase tracking-wider"
-                >
-                  Fallback
-                </Badge>
-              )}
-              <div className="flex-1" />
-              {summaryOpen ? (
-                <ChevronUp className="h-3 w-3 text-muted-foreground/40" />
-              ) : (
-                <ChevronDown className="h-3 w-3 text-muted-foreground/40" />
-              )}
-            </button>
-            {summaryOpen && (
-              <div className="mt-2 mx-1 px-3 py-3 rounded-xl bg-muted/10 border border-border/10 space-y-2.5">
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  {summary.summary}
-                </p>
-                {summary.potential_issues && summary.potential_issues.length > 0 && (
-                  <div>
-                    <div className="flex items-center gap-1.5 mb-1.5">
-                      <AlertCircle className="h-2.5 w-2.5 text-amber-400" />
-                      <p className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground/60">
-                        Issues
-                      </p>
-                    </div>
-                    <div className="space-y-1">
-                      {summary.potential_issues.map((issue, i) => (
-                        <div
-                          key={i}
-                          className="flex items-start gap-1.5 text-[10px] text-muted-foreground bg-amber-500/5 rounded-md px-2 py-1"
-                        >
-                          <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-amber-400" />
-                          {String(issue)}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Messages */}
-        <div className="py-4 space-y-3">
+      <div ref={scrollContainerRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-3xl space-y-5 px-4 py-6">
           {messages.length === 0 && !loading && (
-            <div className="text-center py-10 px-6 space-y-5">
-              <div className="flex justify-center">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-primary/15 to-primary/5 ring-1 ring-primary/10">
-                  <MessageSquare className="h-6 w-6 text-primary/60" />
-                </div>
-              </div>
+            <div className="flex flex-col items-center gap-3 py-8 text-center">
+              <MessageSquare className="h-8 w-8 text-muted-foreground/60" strokeWidth={1.5} aria-hidden="true" />
               <div>
-                <p className="text-[13px] text-foreground font-medium">
-                  Ask me anything about this dataset
-                </p>
-                <p className="text-[11px] text-muted-foreground/50 mt-1">
-                  {rowCount?.toLocaleString() ?? "N/A"} rows &middot; {columns.length} columns
+                <p className="text-section">Ask about {datasetName}</p>
+                <p className="mt-0.5 text-subhead text-muted-foreground">
+                  {rowCount?.toLocaleString() ?? "—"} rows · {columns.length} columns
                 </p>
               </div>
-              <div className="flex flex-wrap justify-center gap-1.5 max-w-lg mx-auto">
-                {suggestions.map((s, i) => (
-                  <button
-                    key={i}
-                    onClick={() => sendMessage(s)}
-                    className="text-[10px] px-3 py-1.5 rounded-full border border-border/30 bg-gradient-to-r from-muted/20 to-muted/5 text-muted-foreground hover:from-primary/10 hover:to-primary/5 hover:border-primary/20 hover:text-foreground transition-all"
-                  >
-                    {s}
+              <div className="mt-1 flex max-w-xl flex-wrap justify-center gap-2">
+                {suggestions.map((q) => (
+                  <button key={q} onClick={() => sendMessage(q)}
+                    className="rounded-full bg-fill px-3 py-1.5 text-subhead text-foreground transition-colors hover:bg-fill-strong">
+                    {q}
                   </button>
                 ))}
-              </div>
-              <div className="flex items-center justify-center gap-1 text-[9px] text-muted-foreground/30">
-                <Clock className="h-2.5 w-2.5" />
-                Responses powered by your configured LLM
               </div>
             </div>
           )}
 
           {messages.map((msg, i) => {
             const isUser = msg.role === "user";
-            return (
-              <div
-                key={i}
-                className={`flex gap-2.5 ${isUser ? "justify-end px-4" : "justify-start px-4"}`}
-              >
-                {!isUser && (
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary/20 to-primary/5 ring-1 ring-primary/10 mt-0.5">
-                    <Bot className="h-3.5 w-3.5 text-primary" />
-                  </div>
-                )}
-                <div className={`group max-w-[78%] ${isUser ? "order-1" : "order-1"}`}>
-                  <div
-                    className={`rounded-2xl px-3.5 py-2.5 ${
-                      isUser
-                        ? "bg-gradient-to-br from-primary to-primary/90 text-primary-foreground shadow-sm shadow-primary/20"
-                        : "bg-muted/15 border border-border/15"
-                    }`}
-                  >
-                    {isUser ? (
-                      <p className="text-[12px] leading-relaxed whitespace-pre-wrap break-words">
-                        {msg.content}
-                      </p>
-                    ) : (
-                      <MarkdownContent content={msg.content} />
-                    )}
-                  </div>
-                  <div
-                    className={`flex items-center gap-2 mt-0.5 ${
-                      isUser ? "justify-end" : "justify-start"
-                    } opacity-0 group-hover:opacity-100 transition-opacity`}
-                  >
-                    <span className="text-[9px] text-muted-foreground/30">
-                      {formatConvTime(msg.timestamp)}
-                    </span>
-                    {!isUser && <CopyButton text={msg.content} />}
-                    {!isUser && messages.length > 1 && (
-                      <button
-                        onClick={regenerate}
-                        className="p-1 rounded hover:bg-white/10 text-muted-foreground/30 hover:text-muted-foreground/70 transition-all"
-                        title="Regenerate"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
+            return isUser ? (
+              <div key={i} className="flex justify-end">
+                <p className="max-w-[80%] whitespace-pre-wrap break-words rounded-[18px] rounded-br-[6px] bg-primary px-3.5 py-2 text-callout text-primary-foreground">
+                  {msg.content}
+                </p>
+              </div>
+            ) : (
+              <div key={i} className="group space-y-1">
+                <MarkdownContent content={msg.content} />
+                <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <span className="mr-1 text-[11px] text-muted-foreground">{formatConvTime(msg.timestamp)}</span>
+                  <CopyButton text={msg.content} />
+                  {i === messages.length - 1 && messages.length > 1 && (
+                    <button onClick={regenerate} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-subhead text-muted-foreground hover:bg-fill hover:text-foreground">
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Try again
+                    </button>
+                  )}
                 </div>
-                {isUser && (
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-muted-foreground/20 to-muted-foreground/5 ring-1 ring-muted-foreground/10 mt-0.5">
-                    <User className="h-3.5 w-3.5 text-muted-foreground/70" />
-                  </div>
-                )}
               </div>
             );
           })}
 
-          {loading && <TypingIndicator />}
-
-          {error && (
-            <div className="flex gap-2.5 justify-start px-4">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-destructive/20 to-destructive/5 ring-1 ring-destructive/10">
-                <AlertCircle className="h-3.5 w-3.5 text-destructive" />
-              </div>
-              <div className="rounded-2xl px-3.5 py-2.5 bg-destructive/5 border border-destructive/10">
-                <p className="text-[11px] text-destructive/90">{error}</p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-2 mt-1.5 text-[10px] text-destructive/70 hover:text-destructive"
-                  onClick={() => sendMessage(messages[messages.length - 1]?.content || "")}
-                >
-                  <RefreshCw className="h-2.5 w-2.5 mr-1" />
-                  Retry
-                </Button>
-              </div>
+          {loading && (
+            <div className="flex items-center gap-2 text-subhead text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Looking at the data…
             </div>
           )}
 
+          {error && (
+            <Notice tone="destructive" action={
+              <Button variant="ghost" size="sm" onClick={() => sendMessage(messages[messages.length - 1]?.content || "")}>
+                <RefreshCw className="h-3.5 w-3.5" />Retry
+              </Button>
+            }>{error}</Notice>
+          )}
           <div ref={messagesEndRef} />
         </div>
       </div>
 
-      {/* Scroll to bottom floating button */}
       {isScrolledUp && messages.length > 0 && (
-        <div className="absolute bottom-16 left-1/2 -translate-x-1/2 z-10">
-          <ScrollToBottom onClick={() => { setIsScrolledUp(false); scrollToBottom(true); }} />
-        </div>
+        <button
+          onClick={() => { setIsScrolledUp(false); scrollToBottom(true); }}
+          className="material absolute bottom-[68px] left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full px-3 py-1.5 text-subhead text-foreground shadow-md ring-1 ring-separator"
+        >
+          <ChevronDown className="h-3.5 w-3.5" />
+          Latest
+        </button>
       )}
 
-      {/* Input */}
-      <div className="border-t border-border/20 bg-gradient-to-r from-card to-muted/10 p-3">
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
-          <div className="flex-1 relative">
-            <input
-              ref={inputRef}
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about this dataset..."
-              disabled={loading}
-              className="w-full h-9 rounded-xl border border-border/30 bg-background/80 px-4 text-[12px] placeholder:text-muted-foreground/30 focus:outline-none focus:ring-1 focus:ring-primary/30 focus:border-primary/30 disabled:opacity-50 transition-all"
-            />
-          </div>
-          <Button
-            type="submit"
-            size="sm"
-            className="h-9 w-9 p-0 rounded-xl shrink-0"
-            disabled={!input.trim() || loading}
-          >
-            {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Send className="h-3.5 w-3.5" />
-            )}
-          </Button>
-        </form>
-      </div>
+      <form onSubmit={handleSubmit} className="flex items-center gap-2 px-3 py-2.5 hairline-t">
+        <input
+          ref={inputRef}
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Ask a question about the data"
+          disabled={loading}
+          aria-label="Your question"
+          data-tour="chat-input"
+          className="h-9 flex-1 rounded-full bg-fill px-4 text-callout text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:opacity-50"
+        />
+        <button
+          type="submit"
+          disabled={!input.trim() || loading}
+          aria-label="Send"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity disabled:opacity-30"
+        >
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.5} />}
+        </button>
+      </form>
     </div>
   );
 }

@@ -1,44 +1,107 @@
 "use client";
 
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { apiClient } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import { MoreHorizontal, UserPlus } from "lucide-react";
 
-export interface MemberCardData {
+/*
+ * Team building blocks shared by the members list pane, the team summary,
+ * the member detail and the invite detail: the queries and mutations the
+ * members page always used (same keys, same endpoints, same toasts), plus
+ * the avatar and a few formatting helpers.
+ */
+
+export interface MemberUser {
+  id?: string;
+  email?: string;
+  username?: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+  last_login?: string | null;
+}
+
+export interface Member {
   id: string;
-  userId: string;
-  name: string;
-  email: string;
-  avatarUrl?: string | null;
+  user_id: string;
   role: string;
-  customRoleName?: string | null;
-  customRoleColor?: string | null;
-  activityStatus: "online" | "away" | "offline";
-  jobTitle?: string;
+  custom_role_id?: string | null;
+  custom_role_name?: string | null;
+  joined_at?: string;
+  user?: MemberUser | null;
 }
 
-interface MemberCardProps {
-  member: MemberCardData;
-  className?: string;
+export interface Invitation {
+  id: string;
+  email: string;
+  role: string;
+  expires_at?: string;
+  is_expired?: boolean;
+  created_at: string;
 }
 
-const roleBadgeColor: Record<string, string> = {
-  owner: "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400",
-  admin: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
-  modeler: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
-  analyst: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
-  viewer: "bg-muted text-muted-foreground",
+export interface WorkspaceRole {
+  id: string;
+  name: string;
+  color?: string | null;
+  isSystem?: boolean;
+}
+
+export const BUILT_IN_ROLES = ["owner", "admin", "modeler", "analyst", "viewer"] as const;
+
+export function capitalize(s: string) {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+export function memberName(m: Member): string {
+  return m.user?.display_name || m.user?.email?.split("@")[0] || m.user_id.slice(0, 8);
+}
+
+export function roleLabel(m: Member): string {
+  return m.custom_role_name ? capitalize(m.custom_role_name) : capitalize(m.role);
+}
+
+export function activityStatus(member: Member): "online" | "away" | "offline" {
+  if (member.user?.last_login) {
+    const lastLogin = new Date(member.user.last_login);
+    const now = new Date();
+    const diffMin = (now.getTime() - lastLogin.getTime()) / 60000;
+    if (diffMin < 15) return "online";
+    if (diffMin < 60) return "away";
+  }
+  return "offline";
+}
+
+export const ACTIVITY = {
+  online: { tone: "success" as const, label: "Online" },
+  away: { tone: "warning" as const, label: "Away" },
+  offline: { tone: "muted" as const, label: "Offline" },
 };
 
-const activityConfig: Record<string, { dot: string }> = {
-  online: { dot: "bg-emerald-500" },
-  away: { dot: "bg-amber-500" },
-  offline: { dot: "bg-gray-400" },
-};
+export function inviteTimeAgo(dateStr: string): string {
+  try {
+    const diffHrs = Math.floor((Date.now() - new Date(dateStr).getTime()) / (1000 * 60 * 60));
+    if (diffHrs < 1) return "Sent just now";
+    if (diffHrs < 24) return `Sent ${diffHrs} h ago`;
+    return `Sent ${Math.floor(diffHrs / 24)} d ago`;
+  } catch {
+    return "";
+  }
+}
 
-function getInitials(name: string): string {
+export function inviteExpiry(expiresAt?: string): string {
+  if (!expiresAt) return "";
+  try {
+    const diffDays = Math.ceil((new Date(expiresAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    if (diffDays <= 0) return "Expired";
+    if (diffDays === 1) return "Expires tomorrow";
+    return `Expires in ${diffDays} days`;
+  } catch {
+    return "";
+  }
+}
+
+function initials(name: string): string {
   return name
     .split(" ")
     .map((n) => n[0])
@@ -48,126 +111,101 @@ function getInitials(name: string): string {
 }
 
 const avatarColors = [
-  "bg-violet-500",
-  "bg-sky-500",
-  "bg-emerald-500",
-  "bg-amber-500",
-  "bg-rose-500",
-  "bg-cyan-500",
+  "bg-[var(--viz-cat-1)]",
+  "bg-[var(--viz-cat-2)]",
+  "bg-[var(--viz-cat-3)]",
+  "bg-[var(--viz-cat-4)]",
+  "bg-[var(--viz-cat-5)]",
+  "bg-[var(--viz-cat-6)]",
 ];
 
-function getAvatarColor(name: string): string {
+function avatarColor(name: string): string {
   let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
+  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
   return avatarColors[Math.abs(hash) % avatarColors.length];
 }
 
-export function MemberCard({ member, className }: MemberCardProps) {
-  const activity = activityConfig[member.activityStatus] || activityConfig.offline;
-  const badgeColor = member.customRoleColor
-    ? ""
-    : roleBadgeColor[member.role] || roleBadgeColor.viewer;
-  const badgeStyle: React.CSSProperties = member.customRoleColor
-    ? { backgroundColor: `${member.customRoleColor}20`, color: member.customRoleColor, borderColor: `${member.customRoleColor}40` }
-    : {};
-  const avatarColor = getAvatarColor(member.name);
-
+/** Photo or initials on a categorical colour. */
+export function MemberAvatar({ name, url, size = 28, className }: { name: string; url?: string | null; size?: number; className?: string }) {
+  const style = { width: size, height: size };
+  if (url) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={url} alt="" style={style} className={cn("shrink-0 rounded-full object-cover", className)} />;
+  }
   return (
-    <Card className={cn("border border-border/60", className)}>
-      <CardContent className="p-4 flex items-center gap-3">
-        <div className="relative shrink-0">
-          {member.avatarUrl ? (
-            <img
-              src={member.avatarUrl}
-              alt={member.name}
-              className="h-12 w-12 rounded-full object-cover"
-            />
-          ) : (
-            <div
-              className={cn(
-                "flex h-12 w-12 items-center justify-center rounded-full text-sm font-bold text-white",
-                avatarColor,
-              )}
-            >
-              {getInitials(member.name)}
-            </div>
-          )}
-          <span
-            className={cn(
-              "absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card",
-              activity.dot,
-            )}
-          />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <p className="font-semibold truncate">{member.name}</p>
-          </div>
-          <div className="flex items-center gap-2 mt-0.5">
-            <Badge
-              variant="secondary"
-              className={cn("text-[10px] font-semibold", badgeColor || "")}
-              style={badgeStyle}
-            >
-              {(member.customRoleName || member.role).toUpperCase()}
-            </Badge>
-            {member.jobTitle && (
-              <span className="text-xs text-muted-foreground">{member.jobTitle}</span>
-            )}
-          </div>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8 shrink-0"
-          aria-label={`Actions for ${member.name}`}
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </Button>
-      </CardContent>
-    </Card>
+    <span
+      style={{ ...style, fontSize: Math.max(11, Math.round(size * 0.38)) }}
+      className={cn("flex shrink-0 items-center justify-center rounded-full font-semibold text-primary-foreground", avatarColor(name), className)}
+      aria-hidden="true"
+    >
+      {initials(name)}
+    </span>
   );
 }
 
-interface PendingInviteCardProps {
-  email: string;
-  timeAgo: string;
-  onResend?: () => void;
-  className?: string;
+/* ------------------------------------------------------------------ queries */
+
+export function useMembers(slug: string) {
+  return useQuery({
+    queryKey: ["members", slug],
+    queryFn: () => apiClient.get<Member[]>(`/workspaces/${slug}/members`),
+  });
 }
 
-export function PendingInviteCard({
-  email,
-  timeAgo,
-  onResend,
-  className,
-}: PendingInviteCardProps) {
-  return (
-    <Card className={cn("border border-border/60", className)}>
-      <CardContent className="p-4 flex items-center gap-3">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-muted border border-dashed border-border">
-          <UserPlus className="h-5 w-5 text-muted-foreground" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="font-semibold truncate">{email}</p>
-          <div className="flex items-center gap-2 mt-0.5">
-            <Badge variant="secondary" className="text-[10px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400">
-              PENDING
-            </Badge>
-            <span className="text-xs text-muted-foreground">Invited {timeAgo}</span>
-          </div>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="shrink-0 text-xs"
-          onClick={onResend}
-        >
-          Resend
-        </Button>
-      </CardContent>
-    </Card>
-  );
+export function useInvitations(slug: string) {
+  return useQuery({
+    queryKey: ["invitations", slug],
+    queryFn: () => apiClient.get<Invitation[]>(`/workspaces/${slug}/invitations`),
+  });
+}
+
+export function useWorkspaceRoles(slug: string) {
+  return useQuery({
+    queryKey: ["roles", slug],
+    queryFn: () => apiClient.get<WorkspaceRole[]>(`/workspaces/${slug}/roles`),
+  });
+}
+
+/* ---------------------------------------------------------------- mutations */
+
+export function useTeamMutations(slug: string) {
+  const queryClient = useQueryClient();
+
+  const updateRole = useMutation({
+    mutationFn: ({ userId, role }: { userId: string; role: string }) =>
+      apiClient.patch(`/workspaces/${slug}/members/${userId}`, {
+        body: { role },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["members", slug] });
+      toast.success("Role updated");
+    },
+    onError: (err: Error) => toast.error(err.message || "Failed to update role"),
+  });
+
+  const removeMember = useMutation({
+    mutationFn: (userId: string) => apiClient.delete(`/workspaces/${slug}/members/${userId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["members", slug] });
+      toast.success("Member removed");
+    },
+    onError: (err: Error) => toast.error(err.message || "Failed to remove member"),
+  });
+
+  const revokeInvite = useMutation({
+    mutationFn: (inviteId: string) => apiClient.delete(`/workspaces/${slug}/invitations/${inviteId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["invitations", slug] });
+      toast.success("Invitation revoked");
+    },
+    onError: (err: Error) => toast.error(err.message || "Failed to revoke"),
+  });
+
+  const resendInvite = useMutation({
+    mutationFn: (inviteId: string) => apiClient.post(`/workspaces/${slug}/invitations/${inviteId}/resend`),
+    onSuccess: () => toast.success("Invitation resent"),
+    onError: (err: Error) => toast.error(err.message || "Failed to resend"),
+  });
+
+  return { updateRole, removeMember, revokeInvite, resendInvite };
 }

@@ -18,22 +18,22 @@ function CodeBlock({ className, children, ...props }: any) {
   };
 
   return (
-    <div className="group relative my-2 rounded-xl overflow-hidden border border-border/20 bg-[#0d1117]">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#161b22] border-b border-white/5">
+    <div className="group relative my-2 overflow-hidden rounded-[10px] bg-background ring-1 ring-separator">
+      <div className="flex items-center justify-between px-3 py-1.5 hairline-b">
         <div className="flex items-center gap-1.5">
-          <Terminal className="h-3 w-3 text-muted-foreground/50" />
-          <span className="text-[10px] text-muted-foreground/50 font-mono">{language || "code"}</span>
+          <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className="text-[11px] text-muted-foreground font-mono">{language || "code"}</span>
         </div>
-        <button onClick={handleCopy} className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-muted-foreground/40 hover:text-muted-foreground/80 hover:bg-white/5 transition-all">
+        <button onClick={handleCopy} className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] text-muted-foreground hover:text-foreground hover:bg-fill transition-colors">
           {copied ? (
-            <><Check className="h-3 w-3 text-emerald-400" /><span className="text-emerald-400">Copied</span></>
+            <><Check className="h-3 w-3 text-success" /><span className="text-success">Copied</span></>
           ) : (
             <><Copy className="h-3 w-3" />Copy</>
           )}
         </button>
       </div>
-      <div className="overflow-x-auto p-3 text-[12px] leading-relaxed">
-        <code className="text-gray-200 font-mono text-[12px] leading-relaxed">{code}</code>
+      <div className="overflow-x-auto p-3 text-subhead leading-relaxed">
+        <code className="text-foreground font-mono text-subhead leading-relaxed">{code}</code>
       </div>
     </div>
   );
@@ -41,7 +41,7 @@ function CodeBlock({ className, children, ...props }: any) {
 
 function InlineCode({ children, ...props }: any) {
   return (
-    <code className="inline rounded-md bg-muted/60 px-1.5 py-0.5 text-[11px] font-mono text-foreground border border-border/30" {...props}>
+    <code className="inline rounded-[5px] bg-fill px-1 py-px font-mono text-[0.92em] text-foreground" {...props}>
       {children}
     </code>
   );
@@ -49,7 +49,7 @@ function InlineCode({ children, ...props }: any) {
 
 export function MarkdownRenderer({ content }: { content: string }) {
   return (
-    <div className="prose prose-sm dark:prose-invert max-w-none text-[12px] leading-relaxed">
+    <div className="max-w-none text-callout leading-relaxed">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -69,35 +69,35 @@ export function MarkdownRenderer({ content }: { content: string }) {
             return <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>;
           },
           li({ children }) {
-            return <li className="text-[12px] leading-relaxed">{children}</li>;
+            return <li className="leading-relaxed">{children}</li>;
           },
           h1({ children }) {
-            return <h1 className="text-base font-bold mt-3 mb-1.5">{children}</h1>;
+            return <h1 className="text-section mt-3 mb-1.5">{children}</h1>;
           },
           h2({ children }) {
-            return <h2 className="text-[14px] font-bold mt-3 mb-1.5">{children}</h2>;
+            return <h2 className="text-section mt-3 mb-1.5">{children}</h2>;
           },
           h3({ children }) {
-            return <h3 className="text-[13px] font-semibold mt-2 mb-1">{children}</h3>;
+            return <h3 className="text-callout font-semibold mt-2 mb-1">{children}</h3>;
           },
           strong({ children }) {
             return <strong className="font-semibold text-foreground">{children}</strong>;
           },
           table({ children }) {
             return (
-              <div className="overflow-x-auto my-2 rounded-lg border border-border/20">
-                <table className="min-w-full text-[11px] divide-y divide-border/20">{children}</table>
+              <div className="overflow-x-auto my-2 rounded-[10px] ring-1 ring-separator">
+                <table className="min-w-full text-subhead divide-y divide-separator">{children}</table>
               </div>
             );
           },
           thead({ children }) {
-            return <thead className="bg-muted/30">{children}</thead>;
+            return <thead className="bg-background">{children}</thead>;
           },
           th({ children }) {
             return <th className="px-3 py-2 text-left font-semibold text-muted-foreground">{children}</th>;
           },
           td({ children }) {
-            return <td className="px-3 py-1.5 border-t border-border/10">{children}</td>;
+            return <td className="px-3 py-1.5 shadow-[inset_0_0.5px_0_var(--separator)]">{children}</td>;
           },
           blockquote({ children }) {
             return (
@@ -107,7 +107,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
             );
           },
           hr() {
-            return <hr className="my-3 border-border/20" />;
+            return <hr className="my-3 border-separator" />;
           },
           a({ href, children }) {
             return (

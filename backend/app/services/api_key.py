@@ -55,6 +55,8 @@ async def consume_rate_limit(api_key: ApiKey) -> tuple[bool, int]:
 
     from app.core.config import settings
 
+    if settings.hosted:  # no Redis there; the test deployment's callers are known people
+        return True, RATE_LIMIT_WINDOW_SECONDS
     window = int(datetime.now(pytz.UTC).timestamp()) // RATE_LIMIT_WINDOW_SECONDS
     redis_key = f"ratelimit:apikey:{api_key.id}:{window}"
     reset_in = RATE_LIMIT_WINDOW_SECONDS - int(datetime.now(pytz.UTC).timestamp()) % RATE_LIMIT_WINDOW_SECONDS

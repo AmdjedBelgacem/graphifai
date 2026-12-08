@@ -5,7 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Bar, BarChart, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { AlertTriangle, Loader2, Target } from "lucide-react";
+import { Loader2, Target } from "lucide-react";
+import { Section, Group, Notice, NativeSelect, MetricStrip, Metric, EmptyState, Table, Th, Td, InlineBar } from "@/components/workbench";
+import { SegmentedControl } from "@/components/motion";
 import { apiClient } from "@/lib/api-client";
 import { humanizeColumnName } from "@/lib/utils";
 import { AXIS, GRID, REFERENCE, SERIES, TOOLTIP, fmtNumber } from "./DatasetCharts";
@@ -66,7 +68,7 @@ function FeatureChartView({ chart, target, column }: { chart: FeatureChart; targ
     const fx = (v: number) => (chart.is_date ? asDate(v) : fmtNumber(v));
     return (
       <>
-        <p className="text-[10px] text-muted-foreground mb-1">Average {humanizeColumnName(target)} for each tenth of {humanizeColumnName(column)}. Dashed: overall average.</p>
+        <p className="mb-2 text-subhead text-muted-foreground">Average {humanizeColumnName(target)} for each tenth of {humanizeColumnName(column)}. Dashed: overall average.</p>
         <ResponsiveContainer width="100%" height={220}>
           <ComposedChart data={chart.bins} margin={{ top: 8, right: 12, left: -6, bottom: 4 }}>
             <CartesianGrid stroke={GRID} strokeOpacity={0.4} vertical={false} />
@@ -85,7 +87,7 @@ function FeatureChartView({ chart, target, column }: { chart: FeatureChart; targ
   if (chart.type === "group_means") {
     return (
       <>
-        <p className="text-[10px] text-muted-foreground mb-1">Average {humanizeColumnName(target)} per value of {humanizeColumnName(column)}. Dashed: overall average.</p>
+        <p className="mb-2 text-subhead text-muted-foreground">Average {humanizeColumnName(target)} per value of {humanizeColumnName(column)}. Dashed: overall average.</p>
         <ResponsiveContainer width="100%" height={Math.max(160, chart.groups.length * 24 + 30)}>
           <BarChart data={chart.groups} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 4 }}>
             <CartesianGrid stroke={GRID} strokeOpacity={0.4} horizontal={false} />
@@ -107,20 +109,20 @@ function FeatureChartView({ chart, target, column }: { chart: FeatureChart; targ
     const fx = (v: number) => (chart.is_date ? asDate(v) : fmtNumber(v));
     return (
       <>
-        <p className="text-[10px] text-muted-foreground mb-2">{humanizeColumnName(column)} for each class: line = full range, box = middle half, tick = median.</p>
+        <p className="mb-3 text-subhead text-muted-foreground">{humanizeColumnName(column)} for each class: line = full range, box = middle half, tick = median.</p>
         <div className="space-y-2">
           {chart.classes.map((c) => (
-            <div key={c.label} className="flex items-center gap-2 text-[11px]" title={`median ${fx(c.median)}, middle half ${fx(c.q1)} – ${fx(c.q3)}, ${c.count} rows`}>
+            <div key={c.label} className="flex items-center gap-2 text-subhead" title={`median ${fx(c.median)}, middle half ${fx(c.q1)} – ${fx(c.q3)}, ${c.count} rows`}>
               <span className="w-24 truncate text-muted-foreground">{c.label}</span>
               <div className="relative h-4 flex-1">
                 <div className="absolute top-1/2 h-px" style={{ left: pos(c.min), right: `calc(100% - ${pos(c.max)})`, background: REFERENCE }} />
                 <div className="absolute top-0.5 bottom-0.5 rounded-sm" style={{ left: pos(c.q1), width: `calc(${pos(c.q3)} - ${pos(c.q1)})`, background: SERIES, opacity: 0.35 }} />
                 <div className="absolute top-0 bottom-0 w-0.5" style={{ left: pos(c.median), background: SERIES }} />
               </div>
-              <span className="w-16 text-right font-mono tabular-nums">{fx(c.median)}</span>
+              <span className="w-16 text-right tabular-nums">{fx(c.median)}</span>
             </div>
           ))}
-          <div className="flex items-center gap-2 text-[9px] text-muted-foreground">
+          <div className="flex items-center gap-2 text-subhead text-muted-foreground">
             <span className="w-24" />
             <div className="flex flex-1 justify-between"><span>{fx(lo)}</span><span>{fx(hi)}</span></div>
             <span className="w-16" />
@@ -133,14 +135,15 @@ function FeatureChartView({ chart, target, column }: { chart: FeatureChart; targ
   const data = chart.groups.map((g) => ({ label: g.label, share: g.shares[klass] * 100, count: g.count }));
   return (
     <>
-      <div className="flex flex-wrap items-center gap-1.5 mb-1">
-        <span className="text-[10px] text-muted-foreground">Share of rows in class</span>
-        {chart.classes.map((c, i) => (
-          <button key={c} onClick={() => setKlass(i)}
-            className={`text-[10px] rounded px-1.5 py-0.5 border ${i === klass ? "border-foreground/40 text-foreground" : "border-border text-muted-foreground"}`}>
-            {c}
-          </button>
-        ))}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-subhead text-muted-foreground">Share of rows in class</span>
+        <SegmentedControl<string>
+          ariaLabel="Class"
+          size="sm"
+          value={String(klass)}
+          onChange={(v) => setKlass(Number(v))}
+          options={chart.classes.map((c, i) => ({ value: String(i), label: c }))}
+        />
       </div>
       <ResponsiveContainer width="100%" height={Math.max(160, data.length * 24 + 30)}>
         <BarChart data={data} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 4 }}>
@@ -170,117 +173,114 @@ export function TargetAnalysis({ slug, datasetId, columns }: { slug: string; dat
   const current = charted.find((f) => f.column === selected) ?? charted[0];
   const maxMi = Math.max(1e-9, ...(data?.features ?? []).map((f) => f.mutual_information ?? 0));
 
+  const isClf = data?.task === "classification";
   return (
-    <div className="p-4 space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Target className="h-4 w-4 text-muted-foreground" />
-        <label className="text-[12px] font-medium" htmlFor="target-col">What do you want to predict?</label>
-        <select id="target-col" value={target} onChange={(e) => { setTarget(e.target.value); setSelected(null); }}
-          className="h-8 rounded-md border border-border bg-background px-2 text-[12px]">
-          <option value="">Choose a column…</option>
-          {columns.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
-        {isFetching && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
-      </div>
+    <div className="space-y-8">
+      <Section
+        title="Column to predict"
+        description="How strongly every column relates to it, which columns training would leave out, and columns that give the answer away."
+      >
+        <div className="flex items-center gap-2">
+          <NativeSelect id="target-col" data-tour="target-select" aria-label="Column to predict" value={target} className="max-w-xs"
+            onChange={(e) => { setTarget(e.target.value); setSelected(null); }}>
+            <option value="">Choose a column…</option>
+            {columns.map((c) => <option key={c} value={c}>{c}</option>)}
+          </NativeSelect>
+          {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+        </div>
+      </Section>
 
       {!target && (
-        <p className="text-[11px] text-muted-foreground">
-          See how strongly every column relates to the column you want to predict, which columns training would
-          leave out, and warnings about columns that give the answer away.
-        </p>
+        <Group><EmptyState icon={Target} title="Choose a column" description="Pick the column a model should learn to predict." /></Group>
       )}
-      {error && <p className="text-[11px] text-destructive">{(error as Error).message}</p>}
+      {error && <Notice tone="destructive">{(error as Error).message}</Notice>}
 
       {data && (
         <>
-          <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px]">
-            <span><span className="text-muted-foreground">Task:</span> <span className="font-medium capitalize">{data.task}</span></span>
-            {data.task === "classification" ? (
-              <>
-                <span><span className="text-muted-foreground">Classes:</span> {data.target_summary.n_classes}</span>
-                {data.target_summary.imbalance_ratio != null && (
-                  <span><span className="text-muted-foreground">Largest / smallest class:</span> {data.target_summary.imbalance_ratio.toFixed(1)}×</span>
-                )}
-              </>
+          <MetricStrip>
+            <Metric label="Task" value={<span className="capitalize">{data.task}</span>} />
+            {isClf ? (
+              <Metric label="Classes" value={data.target_summary.n_classes ?? "—"}
+                detail={data.target_summary.imbalance_ratio != null ? `largest is ${data.target_summary.imbalance_ratio.toFixed(1)}× the smallest` : undefined} />
             ) : (
-              <>
-                <span><span className="text-muted-foreground">Median:</span> {fmtNumber(data.target_summary.median)}</span>
-                {data.target_summary.skewness != null && <span><span className="text-muted-foreground">Skew:</span> {data.target_summary.skewness.toFixed(2)}</span>}
-              </>
+              <Metric label="Median" value={fmtNumber(data.target_summary.median)}
+                detail={data.target_summary.skewness != null ? `skew ${data.target_summary.skewness.toFixed(2)}` : undefined} />
             )}
-            <span><span className="text-muted-foreground">Rows:</span> {data.rows_used.toLocaleString()}{data.sampled ? " (sample)" : ""}</span>
-            {data.missing_target > 0 && <span><span className="text-muted-foreground">Rows without a target:</span> {data.missing_target}</span>}
-          </div>
+            <Metric label="Rows used" value={data.rows_used.toLocaleString()} detail={data.sampled ? "a sample" : undefined} />
+            <Metric label="Rows without a target" value={data.missing_target.toLocaleString()}
+              tone={data.missing_target > 0 ? "warning" : undefined} />
+          </MetricStrip>
 
-          {data.warnings.map((w) => (
-            <div key={w} className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px]">
-              <AlertTriangle className="h-3.5 w-3.5 mt-0.5 text-amber-500 shrink-0" aria-label="Warning" />
-              <span><span className="font-medium">Possible leak:</span> {w}</span>
+          {data.warnings.length > 0 && (
+            <div className="space-y-2">
+              {data.warnings.map((w) => (
+                <Notice key={w} tone="warning" title="Possible leak">{w}</Notice>
+              ))}
             </div>
-          ))}
+          )}
 
-          <div className="grid gap-3 md:grid-cols-2">
-            <div className="rounded-lg border border-border/30 bg-muted/10 p-3">
-              <p className="text-[11px] font-semibold mb-1">Link to {humanizeColumnName(data.target)}</p>
-              <p className="text-[10px] text-muted-foreground mb-2">
-                Strength 0–1 with the measure that fits each pair of types. Mutual information also catches
-                links that go up and down. Click a row for its chart.
-              </p>
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="text-muted-foreground border-b border-border/40">
-                    <th className="text-left font-medium py-1">Column</th>
-                    <th className="text-left font-medium py-1">Strength</th>
-                    <th className="text-right font-medium py-1">Mutual info.</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/20">
-                  {data.features.map((f) => (
-                    <tr key={f.column} onClick={() => f.chart && setSelected(f.column)}
-                      className={`${f.chart ? "cursor-pointer hover:bg-muted/30" : ""} ${current?.column === f.column ? "bg-muted/40" : ""}`}>
-                      <td className="py-1 pr-2">
-                        <div className="truncate max-w-[9rem]" title={f.column}>{f.column}</div>
-                        <div className="text-[9px] text-muted-foreground">{f.kind}{f.missing_pct ? ` · ${f.missing_pct}% missing` : ""}</div>
-                      </td>
-                      <td className="py-1" title={`${MEASURE_LABEL[f.measure] ?? f.measure}${f.pearson != null ? `, Pearson ${f.pearson.toFixed(2)}` : ""}`}>
-                        <div className="flex items-center gap-2">
-                          <div className="h-1.5 w-20 rounded-full bg-muted overflow-hidden">
-                            <div className="h-full rounded-full" style={{ width: `${(f.strength ?? 0) * 100}%`, background: SERIES }} />
-                          </div>
-                          <span className="font-mono tabular-nums">{f.strength == null ? "—" : f.strength.toFixed(2)}</span>
-                          {f.spearman != null && <span className="text-[9px] text-muted-foreground">{f.spearman >= 0 ? "rises" : "falls"}</span>}
-                        </div>
-                        <div className="text-[9px] text-muted-foreground">{MEASURE_LABEL[f.measure] ?? f.measure}</div>
-                      </td>
-                      <td className="py-1 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <div className="h-1.5 w-10 rounded-full bg-muted overflow-hidden">
-                            <div className="h-full rounded-full" style={{ width: `${((f.mutual_information ?? 0) / maxMi) * 100}%`, background: REFERENCE }} />
-                          </div>
-                          <span className="font-mono tabular-nums">{f.mutual_information == null ? "—" : f.mutual_information.toFixed(3)}</span>
-                        </div>
-                      </td>
+          <div className="grid gap-8 @4xl:grid-cols-2">
+            <Section
+              title={`Link to ${humanizeColumnName(data.target)}`}
+              description="Strength 0–1 with the measure that fits each pair of types; mutual information also catches links that go up and down. Select a row for its chart."
+            >
+              <Group>
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>Column</Th>
+                      <Th>Strength</Th>
+                      <Th align="right">Mutual info.</Th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {data.features.map((f) => {
+                      const sel = current?.column === f.column;
+                      return (
+                        <tr key={f.column} onClick={() => f.chart && setSelected(f.column)}
+                          className={f.chart ? (sel ? "cursor-pointer bg-primary/[0.07]" : "cursor-pointer hover:bg-fill/60") : ""}>
+                          <Td>
+                            <span className="block max-w-[11rem] truncate font-medium" title={f.column}>{f.column}</span>
+                            <span className="block text-subhead text-muted-foreground">{f.kind}{f.missing_pct ? ` · ${f.missing_pct}% gaps` : ""}</span>
+                          </Td>
+                          <Td>
+                            <span className="flex items-center gap-2" title={`${MEASURE_LABEL[f.measure] ?? f.measure}${f.pearson != null ? `, Pearson ${f.pearson.toFixed(2)}` : ""}`}>
+                              <InlineBar value={f.strength ?? 0} className="w-16" />
+                              <span className="tabular-nums">{f.strength == null ? "—" : f.strength.toFixed(2)}</span>
+                              {f.spearman != null && <span className="text-subhead text-muted-foreground">{f.spearman >= 0 ? "rises" : "falls"}</span>}
+                            </span>
+                            <span className="block text-subhead text-muted-foreground">{MEASURE_LABEL[f.measure] ?? f.measure}</span>
+                          </Td>
+                          <Td align="right">
+                            <span className="inline-flex items-center gap-2">
+                              <InlineBar value={(f.mutual_information ?? 0) / maxMi} className="w-10" tone="muted" />
+                              {f.mutual_information == null ? "—" : f.mutual_information.toFixed(3)}
+                            </span>
+                          </Td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </Table>
+              </Group>
               {!!data.text_columns?.length && (
-                <p className="text-[10px] text-muted-foreground mt-2">
+                <p className="text-subhead text-muted-foreground">
                   Free text ({data.text_columns.join(", ")}) has no single strength score; training reads it as word features.
                 </p>
               )}
               {Object.keys(data.left_out).length > 0 && (
-                <p className="text-[10px] text-muted-foreground mt-2">
+                <p className="text-subhead text-muted-foreground">
                   Training would leave out: {Object.entries(data.left_out).map(([c, r]) => `${c} (${r})`).join(", ")}.
                 </p>
               )}
-            </div>
+            </Section>
 
             {current?.chart && (
-              <div className="rounded-lg border border-border/30 bg-muted/10 p-3">
-                <p className="text-[11px] font-semibold mb-1">{humanizeColumnName(current.column)} vs {humanizeColumnName(data.target)}</p>
-                <FeatureChartView key={current.column} chart={current.chart} target={data.target} column={current.column} />
-              </div>
+              <Section title={`${humanizeColumnName(current.column)} and ${humanizeColumnName(data.target)}`}>
+                <Group padded>
+                  <FeatureChartView key={current.column} chart={current.chart} target={data.target} column={current.column} />
+                </Group>
+              </Section>
             )}
           </div>
         </>

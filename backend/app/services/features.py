@@ -60,14 +60,51 @@ class ColumnRoles:
     text: list[str] = field(default_factory=list)  # free text -> TF-IDF word features
     high_cardinality: list[str] = field(default_factory=list)  # > MAX_ONE_HOT categories -> target encoding
     dropped: dict[str, str] = field(default_factory=dict)  # column -> reason
+    images: list[str] = field(default_factory=list)  # base64 images -> images.ImageFeatures
 
     @property
     def used(self) -> list[str]:
-        return self.numeric + self.categorical + self.high_cardinality + self.dates + self.text
+        return self.numeric + self.categorical + self.high_cardinality + self.dates + self.text + self.images
 
     def summary(self) -> dict:
-        return {"dates": list(self.dates), "text": list(self.text),
+        return {"dates": list(self.dates), "text": list(self.text), "images": list(self.images),
                 "high_cardinality": list(self.high_cardinality), "dropped": dict(self.dropped)}
+
+
+_CURRENCY = re.compile(r"^[\s$€£¥₹]+|[\s$€£¥₹]+$|^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD)\s*|\s*(?:USD|EUR|GBP|JPY|CHF|CAD|AUD)$", re.I)
+_GROUPED = re.compile(r"^[+-]?\d{1,3}([, '\u00a0\u202f]\d{3})+(\.\d+)?$")
+
+
+def _clean_number(text: str) -> str:
+    t = _CURRENCY.sub("", text.strip())
+    negative = t.startswith("(") and t.endswith(")")
+    if negative:
+        t = t[1:-1].strip()
+    if t.endswith("%"):
+        t = t[:-1].strip()
+    t = _CURRENCY.sub("", t)
+    if _GROUPED.match(t):  # 1,234,567.89 / 1 234 / 1'234: thousands separators
+        t = re.sub(r"[, '\u00a0\u202f]", "", t)
+    return f"-{t}" if negative and not t.startswith("-") else t
+
+
+def to_number(s: pd.Series) -> pd.Series:
+    """Numbers, also when written as text: "$1,234.50", "12%", "(300)", "1 234", "EUR 9".
+
+    Percentages keep the number as written (12% -> 12). A comma is a thousands
+    separator only in groups of three ("1,234"); "1,5" stays unreadable rather
+    than being guessed. Anything else unreadable becomes missing; infinities too.
+    Used by training and by every prediction path, so both read input the same way.
+    """
+    if pd.api.types.is_bool_dtype(s):
+        return s.astype(float)
+    out = pd.to_numeric(s, errors="coerce")
+    failed = out.isna() & s.notna()
+    if failed.any():
+        cleaned = s[failed].astype(str).map(_clean_number)
+        out = out.astype(float)
+        out[failed] = pd.to_numeric(cleaned, errors="coerce")
+    return out.replace([np.inf, -np.inf], np.nan).astype(float)
 
 
 def _parse_dates(s: pd.Series) -> pd.Series:
@@ -125,9 +162,14 @@ def detect_column_roles(X: pd.DataFrame) -> ColumnRoles:
                 roles.numeric.append(name)
             continue
 
+        from app.services.images import looks_like_images
+
+        if looks_like_images(non_null):
+            roles.images.append(name)
+            continue
         # Text-like columns. Mostly numbers with a few junk entries ("N/A",
         # "?") is a numeric column; the junk becomes missing.
-        as_number = pd.to_numeric(non_null, errors="coerce")
+        as_number = to_number(non_null)
         if as_number.notna().mean() >= 0.9:
             roles.numeric.append(name)
             continue
@@ -201,12 +243,18 @@ class TextFeatures(BaseEstimator, TransformerMixin):
     Blanks become empty text. A column whose vocabulary comes out empty (all
     blank, or too few repeated words in a small fold) gives one zero column,
     so every input column always has at least one output.
+
+    ``topics`` > 0 (hyperparameter ``text_topics``) replaces the word weights with that many
+    LSA topics (truncated SVD of the TF-IDF matrix, seeded): fewer, denser features that
+    group words used together, for small datasets or long texts. Kept only when the
+    vocabulary is larger than the number of topics.
     """
 
-    def __init__(self, max_features: int = 200, min_df: int = 2, ngram_max: int = 2):
+    def __init__(self, max_features: int = 200, min_df: int = 2, ngram_max: int = 2, topics: int = 0):
         self.max_features = max_features
         self.min_df = min_df
         self.ngram_max = ngram_max
+        self.topics = topics
 
     @staticmethod
     def _docs(values: pd.Series) -> pd.Series:
@@ -232,11 +280,21 @@ class TextFeatures(BaseEstimator, TransformerMixin):
                 except ValueError:  # empty vocabulary
                     vec = None
             self.vectorizers_[col] = vec
+        self.svd_: dict[str, object] = {}
+        for col, values in zip(self.columns_, (df[c] for c in df.columns)):
+            vec = self.vectorizers_[col]
+            if self.topics and vec is not None and len(vec.get_feature_names_out()) > self.topics:
+                from sklearn.decomposition import TruncatedSVD
+
+                self.svd_[col] = TruncatedSVD(n_components=int(self.topics), random_state=42).fit(
+                    vec.transform(self._docs(values)))
         self.n_features_in_ = df.shape[1]
         self.output_sources_ = [c for c in self.columns_ for _ in self._names(c)]
         return self
 
     def _names(self, col: str) -> list[str]:
+        if col in getattr(self, "svd_", {}):
+            return [f"topic_{k + 1}" for k in range(int(self.topics))]
         vec = self.vectorizers_[col]
         return list(vec.get_feature_names_out()) if vec is not None else ["(no words)"]
 
@@ -248,6 +306,8 @@ class TextFeatures(BaseEstimator, TransformerMixin):
             vec = self.vectorizers_[col]
             if vec is None:
                 blocks.append(np.zeros((len(df), 1)))
+            elif col in getattr(self, "svd_", {}):
+                blocks.append(self.svd_[col].transform(vec.transform(self._docs(df[col]))))
             else:
                 blocks.append(vec.transform(self._docs(df[col])).toarray())
         return np.hstack(blocks) if blocks else np.empty((len(df), 0))

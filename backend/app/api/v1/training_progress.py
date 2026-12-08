@@ -68,6 +68,10 @@ async def stream_training_progress(
     user: User = Depends(get_current_user),
 ):
     """SSE endpoint that streams training progress events for a given model."""
+    if settings.hosted:
+        # No Redis on the hosted deployment, and a stream would keep a function running for up to
+        # an hour; the pages read progress from the model record instead.
+        raise HTTPException(status_code=410, detail="Live progress isn't available on this deployment.")
     return StreamingResponse(
         _progress_event_generator(model_id),
         media_type="text/event-stream",

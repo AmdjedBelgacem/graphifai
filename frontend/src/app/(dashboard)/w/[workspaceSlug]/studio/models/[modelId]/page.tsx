@@ -1,52 +1,85 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "@/lib/api-client";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "sonner";
 import {
-  ArrowLeft,
-  Download,
-  Rocket,
-  GitBranch,
-  BrainCircuit,
-  CheckCircle2,
-  Clock,
-  XCircle,
-  AlertCircle,
-  Play,
-  ChevronRight,
-  Key,
-  BarChart3,
-  ScatterChart,
-  Waves,
-  RefreshCw,
-  AlertTriangle,
-  Loader2,
-  Sparkles,
-  Trophy,
-  Layers,
+  Activity, BarChart3, BrainCircuit, CalendarClock, GitBranch, Key, Loader2, Play, Radio, RefreshCw, Rocket, Trophy,
 } from "lucide-react";
+import { apiClient } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
 import { usePermissions } from "@/hooks/usePermissions";
-import { toast } from "sonner";
-import { EvaluationSection, EvaluationSummaryCards } from "@/components/dashboard/model-detail/EvaluationSection";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { StatusLabel } from "@/components/dashboard/StatusLabel";
+import {
+  MainPane, InspectorSection, Properties, Section, Group, GroupRow, Metric, MetricStrip, Notice, EmptyState,
+  Field, NativeSelect, Table, Th, Td,
+} from "@/components/workbench";
+import {
+  ChartGroup, EvaluationSection, EvaluationSummary, PrimaryScore,
+} from "@/components/dashboard/model-detail/EvaluationSection";
+import { TuningSection } from "@/components/dashboard/model-detail/TuningCard";
+import { MonitoringSection } from "@/components/dashboard/model-detail/MonitoringSection";
+import { ScheduleSection } from "@/components/dashboard/model-detail/ScheduleSection";
+import { VersionsList, type ModelVersion } from "@/components/dashboard/model-detail/VersionsList";
+import { algoName } from "@/components/dashboard/model-detail/algorithms";
 import { FeatureImportanceChart } from "@/components/dashboard/FeatureImportanceChart";
-import { ModelConfigCard } from "@/components/dashboard/ModelConfigCard";
-import { TuningCard } from "@/components/dashboard/model-detail/TuningCard";
+import { ModelConfig } from "@/components/dashboard/ModelConfigCard";
+import { ModelServing } from "@/components/dashboard/ModelServingCard";
 import { SHAPWaterfallChart } from "@/components/dashboard/SHAPWaterfallChart";
 import { SHAPSummaryChart } from "@/components/dashboard/SHAPSummaryChart";
 import { SHAPDependenceChart } from "@/components/dashboard/SHAPDependenceChart";
-import { ModelServingCard } from "@/components/dashboard/ModelServingCard";
-import { ScheduleSection } from "@/components/dashboard/model-detail/ScheduleSection";
+
+/** Loading / failed / empty states around one on-demand SHAP chart. */
+function ShapBlock({
+  loading, error, onRetry, loadingText, errorText, emptyText, children,
+}: {
+  loading: boolean;
+  error: unknown;
+  onRetry: () => void;
+  loadingText: string;
+  errorText: string;
+  emptyText: string;
+  children: React.ReactNode | null;
+}) {
+  if (loading) {
+    return (
+      <Group>
+        <div className="flex h-56 flex-col items-center justify-center gap-2 text-subhead text-muted-foreground">
+          <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+          {loadingText}
+        </div>
+      </Group>
+    );
+  }
+  if (error) {
+    return (
+      <Notice
+        tone="warning"
+        title={errorText}
+        action={
+          <Button variant="secondary" size="sm" onClick={onRetry}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </Button>
+        }
+      />
+    );
+  }
+  if (children) return <>{children}</>;
+  return (
+    <Group>
+      <EmptyState className="py-10" title={emptyText} />
+    </Group>
+  );
+}
 
 export default function ModelDetailPage() {
   const params = useParams();
-  const router = useRouter();
   const queryClient = useQueryClient();
   const slug = params.workspaceSlug as string;
   const modelId = params.modelId as string;
@@ -79,10 +112,10 @@ export default function ModelDetailPage() {
     retry: 1,
   });
 
-  const { data: versions } = useQuery({
+  const { data: versions, isLoading: versionsLoading } = useQuery({
     queryKey: ["model-versions", modelId],
     queryFn: () =>
-      apiClient.get<any[]>(`/workspaces/${slug}/models/${modelId}/versions`),
+      apiClient.get<ModelVersion[]>(`/workspaces/${slug}/models/${modelId}/versions`),
     enabled: !!model?.name,
   });
 
@@ -91,9 +124,25 @@ export default function ModelDetailPage() {
       apiClient.post(`/workspaces/${slug}/models/${modelId}/deploy`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["model", modelId] });
+      queryClient.invalidateQueries({ queryKey: ["models", slug] });
+      queryClient.invalidateQueries({ queryKey: ["model-versions", modelId] });
+      queryClient.invalidateQueries({ queryKey: ["monitoring", slug, modelId] });
       toast.success("Model deployed!");
     },
     onError: (err: any) => toast.error(err.message || "Deployment failed"),
+  });
+
+  const undeployMutation = useMutation({
+    mutationFn: () =>
+      apiClient.post(`/workspaces/${slug}/models/${modelId}/undeploy`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["model", modelId] });
+      queryClient.invalidateQueries({ queryKey: ["models", slug] });
+      queryClient.invalidateQueries({ queryKey: ["model-versions", modelId] });
+      queryClient.invalidateQueries({ queryKey: ["monitoring", slug, modelId] });
+      toast.success("Model undeployed");
+    },
+    onError: (err: any) => toast.error(err.message || "Could not undeploy the model"),
   });
 
   const { data: waterfallData, isLoading: waterfallLoading, error: waterfallError, refetch: refetchWaterfall } = useQuery({
@@ -150,618 +199,393 @@ export default function ModelDetailPage() {
 
   const shapSamples = shapValues?.samples ?? model?.shap_values?.samples ?? [];
 
-  const features = model?.feature_columns ?? [];
-
-  useEffect(() => {
-    if (waterfallData) toast.success("Waterfall plot generated");
-  }, [waterfallData]);
-
-  useEffect(() => {
-    if (summaryData) toast.success("Summary plot generated");
-  }, [summaryData]);
-
-  useEffect(() => {
-    if (dependenceData) toast.success("Dependence plot generated");
-  }, [dependenceData]);
-
-  const statusConfig: Record<string, { icon: any; color: string; label: string }> = {
-    completed: { icon: CheckCircle2, color: "text-success", label: "Completed" },
-    running: { icon: Clock, color: "text-info", label: "Running" },
-    failed: { icon: XCircle, color: "text-destructive", label: "Failed" },
-    pending: { icon: AlertCircle, color: "text-warning", label: "Pending" },
-  };
-  const currentStatus = statusConfig[model?.status || "pending"];
+  const features: string[] = model?.feature_columns ?? [];
 
   if (isLoading) {
     return (
-      <div className="space-y-6">
-        <div className="h-4 w-64 rounded-lg bg-muted animate-pulse" />
-        <div className="h-8 w-72 rounded-lg bg-muted animate-pulse" />
-        <div className="grid gap-4 md:grid-cols-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-36 rounded-xl border bg-card animate-pulse" />
-          ))}
-        </div>
-        <div className="grid gap-4 md:grid-cols-5">
-          <div className="md:col-span-3 h-96 rounded-xl border bg-card animate-pulse" />
-          <div className="md:col-span-2 space-y-4">
-            <div className="h-48 rounded-xl border bg-card animate-pulse" />
-            <div className="h-48 rounded-xl border bg-card animate-pulse" />
-          </div>
-        </div>
+      <div className="flex h-full flex-1 flex-col gap-4 bg-card p-7">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-5 w-96" />
+        <Skeleton className="mt-6 h-24 w-full rounded-[12px]" />
+        <Skeleton className="h-[40dvh] w-full rounded-[12px]" />
       </div>
     );
   }
 
-  return (
-    <div className="space-y-6">
-      <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        <button
-          onClick={() => router.push(`/w/${slug}/studio/models`)}
-          className="hover:text-foreground transition-smooth"
-        >
-          Models
-        </button>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <span className="text-foreground font-medium">{model?.name}</span>
-      </nav>
+  const base = `/w/${slug}/studio`;
+  const training = model?.status === "running" || model?.status === "pending";
+  const completed = model?.status === "completed";
+  const automl = model?.automl_details;
 
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold">{model?.name}</h1>
-            {model?.is_deployed && (
-              <Badge variant="success" className="text-[11px] font-semibold px-2.5 py-0.5">
-                <CheckCircle2 className="mr-1 h-3 w-3" />
-                ACTIVE
-              </Badge>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {model?.version ? `v${model?.version}` : ""}
-            {model?.mlflow_run_id
-              ? ` \u2022 ID: ${model.mlflow_run_id.slice(0, 4).toUpperCase()}-${model.mlflow_run_id.slice(4, 8).toUpperCase()}-${model.mlflow_run_id.slice(8, 12).toUpperCase()}`
-              : ""}
+  const deployButton = !model?.is_deployed && completed && canDeploy ? (
+    <Button size="sm" variant="primary" data-tour="model-deploy" onClick={() => deployMutation.mutate()} disabled={deployMutation.isPending}>
+      {deployMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}
+      {deployMutation.isPending ? "Deploying…" : "Deploy"}
+    </Button>
+  ) : null;
+
+  const inspector = (
+    <>
+      <InspectorSection title="Score" tour="model-score">
+        {completed ? (
+          <PrimaryScore evaluation={model?.evaluation} />
+        ) : (
+          <p className="text-subhead text-muted-foreground">
+            {model?.status === "failed" ? "No score: training failed." : "Appears when training finishes."}
           </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Button variant="outline" size="sm">
-            <Download className="mr-2 h-4 w-4" />
-            Export weights
-          </Button>
-          {!model?.is_deployed &&
-            model?.status === "completed" &&
-            canDeploy && (
-              <Button
-                size="sm"
-                onClick={() => deployMutation.mutate()}
-                disabled={deployMutation.isPending}
-              >
-                <Rocket className="mr-2 h-4 w-4" />
-                {deployMutation.isPending ? "Deploying..." : "Re-deploy"}
+        )}
+      </InspectorSection>
+      <InspectorSection title="Model" tour="model-facts">
+        <Properties
+          items={[
+            { label: "Algorithm", value: algoName(model?.algorithm) },
+            { label: "Task", value: <span className="capitalize">{model?.task ?? "—"}</span> },
+            { label: "Target", value: model?.target_column ?? "—" },
+            {
+              label: "Dataset",
+              value: model?.training_dataset_id ? (
+                <Link href={`${base}/data/${model.training_dataset_id}`} className="text-link hover:underline">Open the training data</Link>
+              ) : "—",
+            },
+            { label: "Version", value: model?.version ? <Link href={`${base}/models/${modelId}/versions`} className="text-link hover:underline">v{model.version}</Link> : "—" },
+            { label: "Trained", value: formatDate(model?.created_at) },
+            {
+              label: "Live",
+              value: model?.is_deployed ? (
+                <span className="inline-flex items-center gap-1 font-medium text-success"><Radio className="h-3.5 w-3.5" aria-hidden />Serving</span>
+              ) : (
+                <span className="text-muted-foreground">Not deployed</span>
+              ),
+            },
+          ]}
+        />
+      </InspectorSection>
+      <InspectorSection title="Training" tour="model-training">
+        <ModelConfig
+          algorithm={model?.algorithm}
+          framework={model?.framework}
+          featureCount={model?.feature_columns?.length}
+          hyperparameters={model?.hyperparameters}
+          bestModelName={model?.best_model_name}
+          ensembleModels={model?.ensemble_models}
+          automlDetails={model?.automl_details}
+        />
+      </InspectorSection>
+      <InspectorSection title="Top features" tour="model-top-features">
+        <FeatureImportanceChart compact features={featureImportanceData} maxItems={5} />
+      </InspectorSection>
+    </>
+  );
+
+  return (
+    <Tabs defaultValue="performance" className="flex h-full min-h-0 min-w-0 flex-1">
+      <MainPane
+        title={model?.name ?? "Model"}
+        meta={
+          <>
+            <StatusLabel status={model?.is_deployed ? "deployed" : model?.status} label={model?.is_deployed ? "Live" : undefined} />
+            {model?.version ? <span className="tabular-nums">Version {model.version}</span> : null}
+            <span>
+              {[algoName(model?.algorithm), model?.task, model?.target_column && `predicts ${model.target_column}`]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </>
+        }
+        back={{ href: `${base}/models`, label: "Models" }}
+        actions={
+          <>
+            {completed && (
+              <Button size="sm" variant="secondary" asChild data-tour="model-try">
+                <Link href={`${base}/models/${modelId}/whatif`}>
+                  <Play className="h-3.5 w-3.5" />
+                  Try it
+                </Link>
               </Button>
             )}
-        </div>
-      </div>
-
-      <div className="model-detail-stats-grid gap-4">
-        <EvaluationSummaryCards evaluation={model?.evaluation} />
-      </div>
-
-      <div className="model-detail-two-col gap-4">
-        <div className="space-y-0">
-          <FeatureImportanceChart
-            features={featureImportanceData}
-            maxItems={8}
-          />
-        </div>
-        <div className="space-y-4">
-          <ModelConfigCard
-            algorithm={model?.algorithm}
-            task={model?.task}
-            targetColumn={model?.target_column}
-            framework={model?.framework}
-            featureCount={model?.feature_columns?.length}
-            hyperparameters={model?.hyperparameters}
-            bestModelName={model?.best_model_name}
-            ensembleModels={model?.ensemble_models}
-            automlDetails={model?.automl_details}
-          />
-          <Card className="border border-border/60">
-            <CardContent className="p-6 flex flex-col items-center text-center space-y-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10">
-                <BrainCircuit className="h-6 w-6 text-primary" />
-              </div>
-              <div className="space-y-1">
-                <p className="text-sm font-semibold">Automate Explainer</p>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  AI generates insight summaries automatically
-                </p>
-              </div>
-              <Badge
-                variant="secondary"
-                className="text-[10px] font-semibold tracking-wide"
-              >
-                BETA PREVIEW
-              </Badge>
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full mt-1"
-                onClick={() =>
-                  router.push(`/w/${slug}/studio/models/${modelId}/whatif`)
-                }
-              >
-                <Play className="mr-2 h-3.5 w-3.5" />
-                Launch Explainer
+            {deployButton}
+            {model?.is_deployed && canDeploy && (
+              <Button size="sm" variant="secondary" data-tour="model-undeploy" onClick={() => {
+                  if (confirm("Undeploy this model? Its serving endpoint stops answering until a version is deployed again.")) {
+                    undeployMutation.mutate();
+                  }
+                }} disabled={undeployMutation.isPending}>
+                {undeployMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {undeployMutation.isPending ? "Undeploying…" : "Undeploy"}
               </Button>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+            )}
+          </>
+        }
+        tabs={
+          <TabsList>
+            <TabsTrigger value="performance"><BarChart3 className="h-3.5 w-3.5" />Performance</TabsTrigger>
+            <TabsTrigger value="explain"><BrainCircuit className="h-3.5 w-3.5" />Explain</TabsTrigger>
+            <TabsTrigger value="deploy"><Key className="h-3.5 w-3.5" />Deploy</TabsTrigger>
+            <TabsTrigger value="monitoring"><Activity className="h-3.5 w-3.5" />Monitoring</TabsTrigger>
+            <TabsTrigger value="schedule"><CalendarClock className="h-3.5 w-3.5" />Schedule</TabsTrigger>
+            <TabsTrigger value="versions"><GitBranch className="h-3.5 w-3.5" />Versions</TabsTrigger>
+          </TabsList>
+        }
+        inspector={inspector}
+      >
+        {training && (
+          <Notice tone="info" icon={Loader2} title="Training…" className="[&>svg]:animate-spin" tour="model-training-notice">
+            Scores, explanations and serving appear here when it finishes.
+          </Notice>
+        )}
+        {model?.status === "failed" && (
+          <Notice tone="destructive" title="Training failed" tour="model-failed-notice">
+            This version has no scores or model file. Train it again from the training page.
+          </Notice>
+        )}
 
-      <Tabs defaultValue="evaluation">
-        <TabsList>
-          <TabsTrigger value="evaluation">
-            <BarChart3 className="mr-2 h-4 w-4" />
-            Evaluation
-          </TabsTrigger>
-          <TabsTrigger value="versions">
-            <GitBranch className="mr-2 h-4 w-4" />
-            Versions
-          </TabsTrigger>
-          <TabsTrigger value="shap">
-            <BrainCircuit className="mr-2 h-4 w-4" />
-            SHAP
-          </TabsTrigger>
-          <TabsTrigger value="deep-explain">
-            <Waves className="mr-2 h-4 w-4" />
-            Deep Explain
-          </TabsTrigger>
-          <TabsTrigger value="serving">
-            <Key className="mr-2 h-4 w-4" />
-            Serving
-          </TabsTrigger>
-          {model?.automl_details && (
-            <TabsTrigger value="automl">
-              <Sparkles className="mr-2 h-4 w-4" />
-              AutoML
-            </TabsTrigger>
-          )}
-          <TabsTrigger value="schedule">
-            <Clock className="mr-2 h-4 w-4" />
-            Schedule
-          </TabsTrigger>
-        </TabsList>
+        <TabsContent value="performance" className="space-y-8">
+          {completed && <EvaluationSummary evaluation={model?.evaluation} />}
+          {model?.evaluation && <EvaluationSection evaluation={model.evaluation} />}
+          <TuningSection tuning={model?.hyperparameters?.tuning} />
 
-        <TabsContent value="evaluation" className="mt-4">
-          <div className="space-y-4">
-            <EvaluationSection evaluation={model?.evaluation} />
-            <TuningCard tuning={model?.hyperparameters?.tuning} />
-          </div>
-        </TabsContent>
+          {automl && (
+            <Section tour="model-automl" title="How AutoML chose" description="The search that picked this model's algorithm and settings.">
+              <MetricStrip>
+                <Metric label="Engine" value={<span className="capitalize">{automl.engine}</span>} />
+                <Metric label="Best model" value={<span className="capitalize">{automl.best_model?.replace(/_/g, " ") ?? "—"}</span>} />
+                <Metric label="Models tried" value={automl.num_models_tried ?? 0} />
+                <Metric label="Time budget" value={`${automl.time_budget ?? 300}s`} />
+              </MetricStrip>
 
-        <TabsContent value="versions" className="mt-4">
-          <Card>
-            <CardContent className="p-0">
-              {(!versions || versions.length === 0) && (
-                <div className="py-8 text-center text-sm text-muted-foreground">
-                  No other versions
-                </div>
-              )}
-              <div className="divide-y">
-                {versions?.map((v: any) => (
-                  <div
-                    key={v.id}
-                    className="flex items-center justify-between p-4 hover:bg-muted/30 cursor-pointer transition-smooth"
-                    onClick={() => router.push(`/w/${slug}/studio/models/${v.id}`)}
-                  >
-                    <div className="flex items-center gap-4">
-                      <GitBranch className="h-5 w-5 text-muted-foreground" />
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="font-medium">
-                            {v.name} v{v.version}
-                          </p>
-                          {v.id === modelId && (
-                            <Badge variant="secondary" className="text-xs">
-                              Current
-                            </Badge>
-                          )}
-                          {v.is_deployed && (
-                            <Badge variant="success" className="text-xs">
-                              Deployed
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-sm text-muted-foreground">
-                          {v.algorithm} &middot; {formatDate(v.created_at)}
-                        </p>
-                      </div>
-                    </div>
-                    <Badge
-                      variant={
-                        v.status === "completed"
-                          ? "success"
-                          : v.status === "failed"
-                            ? "destructive"
-                            : "secondary"
-                      }
-                    >
-                      {v.status}
-                    </Badge>
+              {model.ensemble_models && model.ensemble_models.length > 0 && (
+                <ChartGroup title="Ensemble leaderboard" note="The models the search kept, best first." flush>
+                  <div className="divide-y divide-separator hairline-t">
+                  {model.ensemble_models.slice(0, 10).map((m: string, i: number) => (
+                    <GroupRow
+                      key={m}
+                      leading={i === 0 ? <Trophy className="h-4 w-4 text-primary" aria-hidden /> : <span className="inline-block w-4 text-center text-subhead tabular-nums">{i + 1}</span>}
+                      title={<span className={i === 0 ? "font-semibold capitalize" : "capitalize"}>{m.replace(/_/g, " ")}</span>}
+                      trailing={i === 0 ? <span className="font-medium text-primary">Best</span> : undefined}
+                    />
+                  ))}
                   </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+                </ChartGroup>
+              )}
+
+              {automl.leaderboard && automl.leaderboard.length > 0 && (
+                <ChartGroup title="AutoML leaderboard" note="Top five candidates by validation score." flush>
+                  <Table>
+                    <thead>
+                      <tr>
+                        <Th>Model</Th>
+                        <Th align="right">Score</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {automl.leaderboard.slice(0, 5).map((entry: any, i: number) => (
+                        <tr key={i} className={i === 0 ? "bg-primary/[0.05]" : undefined}>
+                          <Td className="font-medium capitalize">
+                            {entry.model?.replace(/_/g, " ")}
+                            {i === 0 && <span className="ml-2 text-subhead font-normal text-primary">Best</span>}
+                          </Td>
+                          <Td align="right">{entry.score_val != null ? entry.score_val.toFixed(4) : "—"}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                </ChartGroup>
+              )}
+            </Section>
+          )}
         </TabsContent>
 
-        <TabsContent value="shap" className="mt-4 space-y-4">
-          {shapData.length > 0 ? (
-            <>
+        <TabsContent value="explain" className="space-y-8">
+          <Section tour="model-importance" title="What drives the model" description="Average impact of each column on a prediction.">
+            <FeatureImportanceChart features={featureImportanceData} maxItems={12} />
+          </Section>
+
+          <Section tour="model-shap" title="Feature effects (SHAP)" description="Average size of each column's effect on a prediction.">
+            {shapData.length > 0 ? (
               <FeatureImportanceChart
-                title="Global SHAP Importance"
-                subtitle="Mean absolute SHAP values \u2014 feature impact on model output"
-                features={shapData.map((s) => ({
-                  name: s.name,
-                  value: s.importance,
-                }))}
+                label="Global SHAP importance"
+                features={shapData.map((s) => ({ name: s.name, value: s.importance }))}
                 maxItems={8}
               />
-              {shapSamples.length > 0 && (
-                <Card className="border border-border/60">
-                  <div className="p-5 space-y-1">
-                    <p className="text-sm font-semibold">
-                      Sample SHAP Explanations
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Feature contributions for representative predictions
-                    </p>
-                  </div>
-                  <CardContent className="pt-0 space-y-6">
-                    {shapSamples.map((sample: any, idx: number) => {
-                      const sampleData = Object.entries(sample.values)
-                        .map(([name, value]) => ({
-                          name: name.replace(/_/g, " "),
-                          value: value as number,
-                        }))
-                        .sort(
-                          (a, b) => Math.abs(b.value) - Math.abs(a.value),
-                        );
-                      return (
-                        <div key={idx}>
-                          <p className="mb-2 text-sm font-medium">
-                            Example {idx + 1}
-                          </p>
-                          <FeatureImportanceChart
-                            features={sampleData}
-                            maxItems={sampleData.length}
-                            title=""
-                            subtitle=""
-                          />
-                        </div>
-                      );
-                    })}
-                  </CardContent>
-                </Card>
-              )}
-            </>
-          ) : (
-            <Card>
-              <CardContent className="py-12 text-center text-sm text-muted-foreground">
-                SHAP explanations not available for this model.
-              </CardContent>
-            </Card>
-          )}
-        </TabsContent>
+            ) : (
+              <Group>
+                <EmptyState className="py-10" title="SHAP explanations not available for this model" />
+              </Group>
+            )}
+          </Section>
 
-        <TabsContent value="deep-explain" className="mt-4 space-y-6">
+          {shapData.length > 0 && shapSamples.length > 0 && (
+            <Section tour="model-samples" title="Sample explanations" description="Feature contributions for representative predictions.">
+              <div className="grid gap-4 @3xl:grid-cols-2">
+                {shapSamples.map((sample: any, idx: number) => {
+                  const sampleData = Object.entries(sample.values)
+                    .map(([name, value]) => ({
+                      name: name.replace(/_/g, " "),
+                      value: value as number,
+                    }))
+                    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+                  return (
+                    <div key={idx} className="space-y-2">
+                      <p className="text-callout font-medium text-foreground">Example {idx + 1}</p>
+                      <FeatureImportanceChart label={`Example ${idx + 1}`} features={sampleData} maxItems={sampleData.length} />
+                    </div>
+                  );
+                })}
+              </div>
+            </Section>
+          )}
+
           {!model?.model_s3_key ? (
-            <Card>
-              <CardContent className="py-12 text-center text-sm text-muted-foreground space-y-2">
-                <Waves className="h-8 w-8 mx-auto text-muted-foreground/50" />
-                <p>Deep SHAP explanations require model artifacts.</p>
-                <p className="text-xs">Wait for training to complete or retrain the model.</p>
-              </CardContent>
-            </Card>
+            <Section title="Deeper explanations" tour="model-deeper-missing">
+              <Notice tone="info" title="Deep SHAP explanations need the model file">
+                Wait for training to complete or retrain the model.
+              </Notice>
+            </Section>
           ) : (
             <>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-semibold">Deep SHAP Explanations</h3>
-                  <p className="text-sm text-muted-foreground">
-                    Waterfall, summary, and dependence plots for detailed model interpretability
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold flex items-center gap-2">
-                      <Waves className="h-4 w-4 text-primary" />
-                      Waterfall Plot
-                    </h4>
-                    <div className="flex items-center gap-2">
-                      <label className="text-[11px] text-muted-foreground">Sample:</label>
-                      <select
-                        value={waterfallSample}
-                        onChange={(e) => setWaterfallSample(Number(e.target.value))}
-                        className="h-7 rounded border border-border/50 bg-muted/30 px-2 text-[11px] text-foreground"
-                      >
-                        {Array.from({ length: 10 }).map((_, i) => (
-                          <option key={i} value={i}>Row {i + 1}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  {waterfallLoading ? (
-                    <div className="h-64 rounded-xl border bg-card animate-pulse flex items-center justify-center">
-                      <div className="text-center space-y-2">
-                        <Loader2 className="h-6 w-6 animate-spin mx-auto text-muted-foreground" />
-                        <p className="text-xs text-muted-foreground">Computing SHAP waterfall...</p>
-                      </div>
-                    </div>
-                  ) : waterfallError ? (
-                    <Card>
-                      <CardContent className="py-8 text-center space-y-2">
-                        <AlertTriangle className="h-6 w-6 mx-auto text-warning" />
-                        <p className="text-sm text-muted-foreground">Failed to load waterfall data</p>
-                        <Button variant="outline" size="sm" onClick={() => refetchWaterfall()}>
-                          <RefreshCw className="mr-1 h-3 w-3" />
-                          Retry
-                        </Button>
-                      </CardContent>
-                    </Card>
-                  ) : waterfallData ? (
+              <Section
+                tour="model-waterfall"
+                title="One prediction, step by step"
+                description="How each column pushes one row's prediction away from the base value."
+                actions={
+                  <NativeSelect
+                    data-tour="model-waterfall-row"
+                    aria-label="Row to explain"
+                    className="h-8 w-auto"
+                    value={waterfallSample}
+                    onChange={(e) => setWaterfallSample(Number(e.target.value))}
+                  >
+                    {Array.from({ length: 10 }).map((_, i) => (
+                      <option key={i} value={i}>Row {i + 1}</option>
+                    ))}
+                  </NativeSelect>
+                }
+              >
+                <ShapBlock
+                  loading={waterfallLoading}
+                  error={waterfallError}
+                  onRetry={() => refetchWaterfall()}
+                  loadingText="Computing SHAP waterfall…"
+                  errorText="Failed to load waterfall data"
+                  emptyText="No waterfall for this row yet"
+                >
+                  {waterfallData ? (
                     <SHAPWaterfallChart
                       base_value={waterfallData.base_value}
                       contributions={waterfallData.contributions}
                       prediction={waterfallData.prediction}
                     />
-                  ) : (
-                    <Card>
-                      <CardContent className="py-8 text-center text-sm text-muted-foreground">
-                        Click load to generate waterfall
-                      </CardContent>
-                    </Card>
-                  )}
-                </div>
+                  ) : null}
+                </ShapBlock>
+              </Section>
 
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold flex items-center gap-2">
-                      <BarChart3 className="h-4 w-4 text-primary" />
-                      Summary Plot
-                    </h4>
-                    <div className="flex items-center gap-2">
-                      <label className="text-[11px] text-muted-foreground">Samples:</label>
-                      <select
-                        value={summarySamples}
-                        onChange={(e) => setSummarySamples(Number(e.target.value))}
-                        className="h-7 rounded border border-border/50 bg-muted/30 px-2 text-[11px] text-foreground"
-                      >
-                        <option value={25}>25</option>
-                        <option value={50}>50</option>
-                        <option value={100}>100</option>
-                      </select>
-                    </div>
-                  </div>
-                  {summaryLoading ? (
-                    <div className="h-64 rounded-xl border bg-card animate-pulse flex items-center justify-center">
-                      <div className="text-center space-y-2">
-                        <Loader2 className="h-6 w-6 animate-spin mx-auto text-muted-foreground" />
-                        <p className="text-xs text-muted-foreground">Computing SHAP summary...</p>
-                      </div>
-                    </div>
-                  ) : summaryError ? (
-                    <Card>
-                      <CardContent className="py-8 text-center space-y-2">
-                        <AlertTriangle className="h-6 w-6 mx-auto text-warning" />
-                        <p className="text-sm text-muted-foreground">Failed to load summary data</p>
-                        <Button variant="outline" size="sm" onClick={() => refetchSummary()}>
-                          <RefreshCw className="mr-1 h-3 w-3" />
-                          Retry
-                        </Button>
-                      </CardContent>
-                    </Card>
-                  ) : summaryData ? (
-                    <SHAPSummaryChart features={summaryData.features} maxItems={10} />
-                  ) : (
-                    <Card>
-                      <CardContent className="py-8 text-center text-sm text-muted-foreground">
-                        Click load to generate summary
-                      </CardContent>
-                    </Card>
-                  )}
-                </div>
-              </div>
+              <Section
+                tour="model-beeswarm"
+                title="Effects across rows"
+                description="Each column's average effect, and one dot per sampled row."
+                actions={
+                  <NativeSelect
+                    aria-label="Rows to sample"
+                    className="h-8 w-auto"
+                    value={summarySamples}
+                    onChange={(e) => setSummarySamples(Number(e.target.value))}
+                  >
+                    <option value={25}>25 rows</option>
+                    <option value={50}>50 rows</option>
+                    <option value={100}>100 rows</option>
+                  </NativeSelect>
+                }
+              >
+                <ShapBlock
+                  loading={summaryLoading}
+                  error={summaryError}
+                  onRetry={() => refetchSummary()}
+                  loadingText="Computing SHAP summary…"
+                  errorText="Failed to load summary data"
+                  emptyText="No summary yet"
+                >
+                  {summaryData ? <SHAPSummaryChart features={summaryData.features} maxItems={10} /> : null}
+                </ShapBlock>
+              </Section>
 
-              <div className="space-y-3">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <h4 className="text-sm font-semibold flex items-center gap-2">
-                    <ScatterChart className="h-4 w-4 text-primary" />
-                    Dependence Plot
-                  </h4>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <label className="text-[11px] text-muted-foreground">Feature X:</label>
-                    <select
-                      value={dependenceFeature}
-                      onChange={(e) => setDependenceFeature(e.target.value)}
-                      className="h-7 rounded border border-border/50 bg-muted/30 px-2 text-[11px] text-foreground"
-                    >
+              <Section tour="model-dependence" title="Dependence" description="How one column's value changes its effect, optionally coloured by a second column.">
+                <div className="grid max-w-xl gap-3 @xl:grid-cols-2">
+                  <Field label="Column" htmlFor="dep-x">
+                    <NativeSelect id="dep-x" data-tour="model-dependence-column" value={dependenceFeature} onChange={(e) => setDependenceFeature(e.target.value)}>
                       <option value="">Select feature</option>
                       {features.map((f: string) => (
                         <option key={f} value={f}>{f.replace(/_/g, " ")}</option>
                       ))}
-                    </select>
-                    <label className="text-[11px] text-muted-foreground ml-2">Color by:</label>
-                    <select
+                    </NativeSelect>
+                  </Field>
+                  <Field label="Colour by" htmlFor="dep-colour">
+                    <NativeSelect
+                      id="dep-colour"
                       value={dependenceInteraction ?? ""}
                       onChange={(e) => setDependenceInteraction(e.target.value || null)}
-                      className="h-7 rounded border border-border/50 bg-muted/30 px-2 text-[11px] text-foreground"
                     >
                       <option value="">None</option>
                       {features.map((f: string) => (
                         <option key={f} value={f}>{f.replace(/_/g, " ")}</option>
                       ))}
-                    </select>
-                  </div>
+                    </NativeSelect>
+                  </Field>
                 </div>
-                {dependenceLoading ? (
-                  <div className="h-64 rounded-xl border bg-card animate-pulse flex items-center justify-center">
-                    <div className="text-center space-y-2">
-                      <Loader2 className="h-6 w-6 animate-spin mx-auto text-muted-foreground" />
-                      <p className="text-xs text-muted-foreground">Computing dependence data...</p>
-                    </div>
-                  </div>
-                ) : dependenceError ? (
-                  <Card>
-                    <CardContent className="py-8 text-center space-y-2">
-                      <AlertTriangle className="h-6 w-6 mx-auto text-warning" />
-                      <p className="text-sm text-muted-foreground">Failed to load dependence data</p>
-                      <Button variant="outline" size="sm" onClick={() => refetchDependence()}>
-                        <RefreshCw className="mr-1 h-3 w-3" />
-                        Retry
-                      </Button>
-                    </CardContent>
-                  </Card>
-                ) : dependenceData ? (
-                  <SHAPDependenceChart
-                    feature_x={dependenceData.feature_x}
-                    feature_interaction={dependenceData.feature_interaction}
-                    points={dependenceData.points}
-                    x_categories={dependenceData.x_categories}
-                  />
-                ) : (
-                  <Card>
-                    <CardContent className="py-12 text-center text-sm text-muted-foreground">
-                      {dependenceFeature
-                        ? "Loading dependence data..."
-                        : "Select a feature to view dependence plot"}
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
+                <ShapBlock
+                  loading={dependenceLoading && !!dependenceFeature}
+                  error={dependenceError}
+                  onRetry={() => refetchDependence()}
+                  loadingText="Computing dependence data…"
+                  errorText="Failed to load dependence data"
+                  emptyText={dependenceFeature ? "Loading dependence data…" : "Select a feature to view dependence plot"}
+                >
+                  {dependenceData ? (
+                    <SHAPDependenceChart
+                      feature_x={dependenceData.feature_x}
+                      feature_interaction={dependenceData.feature_interaction}
+                      points={dependenceData.points}
+                      x_categories={dependenceData.x_categories}
+                    />
+                  ) : null}
+                </ShapBlock>
+              </Section>
             </>
           )}
         </TabsContent>
 
-        <TabsContent value="serving" className="mt-4">
-          <ModelServingCard
+        <TabsContent value="deploy" className="space-y-8">
+          <ModelServing
             modelId={modelId}
             modelName={model?.name ?? ""}
             isDeployed={model?.is_deployed ?? false}
             slug={slug}
+            deployAction={deployButton}
           />
         </TabsContent>
 
-        <TabsContent value="schedule" className="mt-4">
-          <Card>
-            <CardContent className="p-4">
-              <ScheduleSection slug={slug} modelId={modelId} />
-            </CardContent>
-          </Card>
+        <TabsContent value="monitoring" className="space-y-8">
+          <MonitoringSection slug={slug} modelId={modelId} />
         </TabsContent>
 
-        {model?.automl_details && (
-          <TabsContent value="automl" className="mt-4 space-y-4">
-            <Card>
-              <CardContent className="p-5">
-                <div className="flex items-center gap-2 mb-4">
-                  <Sparkles className="h-5 w-5 text-warning" />
-                  <h3 className="text-base font-semibold">AutoML Summary</h3>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div className="space-y-1">
-                    <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Engine</p>
-                    <p className="text-sm font-semibold capitalize">{model.automl_details.engine}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Best Model</p>
-                    <p className="text-sm font-semibold">{model.automl_details.best_model?.replace(/_/g, " ")}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Models Tried</p>
-                    <p className="text-sm font-semibold">{model.automl_details.num_models_tried ?? 0}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Time Budget</p>
-                    <p className="text-sm font-semibold">{model.automl_details.time_budget ?? 300}s</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+        <TabsContent value="schedule" className="space-y-8">
+          <ScheduleSection slug={slug} modelId={modelId} />
+        </TabsContent>
 
-            {model.ensemble_models && model.ensemble_models.length > 0 && (
-              <Card>
-                <CardContent className="p-5">
-                  <div className="flex items-center gap-2 mb-4">
-                    <Layers className="h-5 w-5 text-foreground" />
-                    <h3 className="text-base font-semibold">Ensemble Leaderboard</h3>
-                  </div>
-                  <div className="space-y-1.5">
-                    {model.ensemble_models.slice(0, 10).map((m: string, i: number) => (
-                      <div
-                        key={m}
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm"
-                      >
-                        {i === 0 ? (
-                          <Trophy className="h-4 w-4 text-warning shrink-0" />
-                        ) : (
-                          <span className="w-4 text-center text-muted-foreground text-xs font-medium">{i + 1}</span>
-                        )}
-                        <span className={i === 0 ? "font-semibold" : "text-muted-foreground"}>
-                          {m.replace(/_/g, " ")}
-                        </span>
-                        {i === 0 && (
-                          <span className="ml-auto text-[11px] font-semibold text-warning">
-                            Best
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
-            {model.automl_details.leaderboard && model.automl_details.leaderboard.length > 0 && (
-              <Card>
-                <CardContent className="p-5">
-                  <div className="flex items-center gap-2 mb-3">
-                    <BarChart3 className="h-5 w-5 text-foreground" />
-                    <h3 className="text-base font-semibold">AutoML Leaderboard</h3>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-[12px]">
-                      <thead>
-                        <tr className="border-b border-border/40">
-                          <th className="text-left py-2 pr-4 font-medium text-muted-foreground">Model</th>
-                          <th className="text-right py-2 px-4 font-medium text-muted-foreground">Score</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/20">
-                        {model.automl_details.leaderboard.slice(0, 5).map((entry: any, i: number) => (
-                          <tr key={i} className={i === 0 ? "bg-warning/5" : ""}>
-                            <td className="py-2 pr-4">
-                              <span className="font-medium">{entry.model?.replace(/_/g, " ")}</span>
-                            </td>
-                            <td className="text-right py-2 px-4 font-mono tabular-nums">
-                              {entry.score_val != null ? entry.score_val.toFixed(4) : "\u2014"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-          </TabsContent>
-        )}
-      </Tabs>
-    </div>
+        <TabsContent value="versions" className="space-y-8">
+          <Section
+            tour="model-versions"
+            title="Versions"
+            description="Every training run under this name. Only one version serves predictions at a time."
+            actions={
+              <Button size="sm" variant="ghost" asChild data-tour="model-version-history">
+                <Link href={`${base}/models/${modelId}/versions`}>Open version history</Link>
+              </Button>
+            }
+          >
+            <VersionsList slug={slug} modelId={modelId} versions={versions} isLoading={versionsLoading && !!model?.name} />
+          </Section>
+        </TabsContent>
+      </MainPane>
+    </Tabs>
   );
 }

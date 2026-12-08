@@ -1,0 +1,7 @@
+# Never upload local settings: the hosted build gets its variables from the Vercel project.
+.env
+.env.*
+node_modules
+.next
+coverage
+v10

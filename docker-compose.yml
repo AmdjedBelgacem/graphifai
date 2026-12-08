@@ -128,6 +128,28 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
+  # Runs the pipeline schedules (retraining, batch prediction, drift checks): one beat only.
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: graphifai-beat
+    environment:
+      DATABASE_URL: postgresql+asyncpg://graphifai:${DB_PASSWORD:-changeme}@postgres:5432/graphifai
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/1
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-redispass}@redis:6379/2
+      JWT_SECRET: ${JWT_SECRET:-super-secret-key-change-in-prod}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+    depends_on:
+      - redis
+      - celery-worker
+    volumes:
+      - ./backend:/app
+    command: celery -A app.tasks.celery_app beat -l info --schedule /tmp/celerybeat-schedule
+    logging: *default-logging
+    restart: unless-stopped
+
   mlflow:
     image: ghcr.io/mlflow/mlflow:v2.20.0
     container_name: graphifai-mlflow

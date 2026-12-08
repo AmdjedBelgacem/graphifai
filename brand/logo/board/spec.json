@@ -1,0 +1,33 @@
+{
+  "brand": "Graphifai",
+  "tagline": "From a spreadsheet to a model you can trust",
+  "brief": "An open-source data science workspace: upload data, understand it, train and compare models, explain every prediction and put the best one to work, with honest scores at every step. The mark should feel trustworthy, precise, clear and approachable, and avoid the AI clichés (neural webs, brains, hexagons, sparkles).",
+  "adjectives": ["trustworthy", "precise", "clear", "approachable"],
+  "criteria": "Success: reads as a G at a glance, recognisable at 16 px, works in one colour and reversed, distinct from AI-category marks.",
+  "mockups": ["website", "favicon-tab", "app-icon", "readme", "terminal", "social"],
+  "nav": ["Features", "How it works", "Developers"],
+  "brand_color": "#0071E3",
+  "greyscale": false,
+  "designer": "Graphifai",
+  "round": 2,
+  "concepts": [
+    {
+      "name": "Point G",
+      "symbol": "../final/symbol.svg",
+      "lockup": "../final/horizontal.svg",
+      "idea": "A G whose bar reaches out to a single data point: the model meeting real data.",
+      "rationale": [
+        "Keeps the G the product already uses, now with a meaning",
+        "One open ring, one bar, one dot: clear at 16 px with a dedicated small cut",
+        "The dot returns as the round tittles of the wordmark's i's",
+        "Seeds a system: the data point can mark selections, loading and charts"
+      ]
+    }
+  ],
+  "recommendation": "Point G in Graphifai Blue (#0071E3), with the small cut for favicons and the white-on-blue tile as the app icon.",
+  "next_steps": [
+    "Replace the app's G tile and favicon with the new files",
+    "Run a professional trademark search before public launch",
+    "Optional: motion version (the dot travels along the bar)"
+  ]
+}

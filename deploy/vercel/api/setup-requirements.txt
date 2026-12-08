@@ -1,0 +1,10 @@
+# Packages scripts/hosted_setup.py needs in the Vercel build (runs before the API's own install).
+alembic==1.18.5
+SQLAlchemy==2.0.51
+psycopg2-binary==2.9.12
+pydantic==2.13.4
+pydantic-settings==2.14.2
+email-validator==2.3.0
+httpx==0.28.1
+pytz==2026.2
+asyncpg==0.31.0

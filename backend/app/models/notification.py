@@ -15,6 +15,7 @@ class NotificationType(str, PyEnum):
     PREDICTION_READY = "prediction_ready"
     DATASET_PROCESSED = "dataset_processed"
     MEMBER_JOINED = "member_joined"
+    MODEL_ALERT = "model_alert"
 
 
 class Notification(TimestampMixin, Base):

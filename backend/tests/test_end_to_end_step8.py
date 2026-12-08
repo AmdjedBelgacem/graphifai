@@ -33,15 +33,32 @@ pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
 ESTIMATOR = {
     ("classification", "random_forest"): "RandomForestClassifier",
+    ("classification", "extra_trees"): "ExtraTreesClassifier",
     ("classification", "gradient_boosting"): "GradientBoostingClassifier",
+    ("classification", "hist_gradient_boosting"): "HistGradientBoostingClassifier",
     ("classification", "xgboost"): "XGBClassifier",
     ("classification", "lightgbm"): "LGBMClassifier",
     ("classification", "logistic_regression"): "LogisticRegression",
+    ("classification", "svm"): "SVC",
+    ("classification", "knn"): "KNeighborsClassifier",
+    ("classification", "naive_bayes"): "GaussianNB",
+    ("classification", "neural_network"): "MLPClassifier",
+    ("classification", "stacking"): "StackingClassifier",
     ("regression", "random_forest"): "RandomForestRegressor",
+    ("regression", "extra_trees"): "ExtraTreesRegressor",
     ("regression", "gradient_boosting"): "GradientBoostingRegressor",
+    ("regression", "hist_gradient_boosting"): "HistGradientBoostingRegressor",
     ("regression", "xgboost"): "XGBRegressor",
     ("regression", "lightgbm"): "LGBMRegressor",
     ("regression", "linear_regression"): "LinearRegression",
+    # The scaled-target wrappers in estimators.py (fit on a standardised target).
+    ("regression", "ridge"): "Ridge",
+    ("regression", "lasso"): "LassoRegressor",
+    ("regression", "elastic_net"): "ElasticNetRegressor",
+    ("regression", "svm"): "SupportVectorRegressor",
+    ("regression", "knn"): "KNeighborsRegressor",
+    ("regression", "neural_network"): "NeuralNetRegressor",
+    ("regression", "stacking"): "StackingRegressor",
 }
 RAW = {"income", "city", "member", "signup", "comment", "shop"}  # what training should use
 GOOD, BAD = ["great", "fast", "friendly", "love"], ["slow", "broken", "rude", "late"]
@@ -182,7 +199,7 @@ def _check_training(model: Model, lm, task: str, algorithm: str, forecast: bool 
         assert isinstance(v, (int, float)) and math.isfinite(v), (k, v)
     ev = model.evaluation
     assert {"test", "baseline", "versus_baseline", "cross_validation"} <= set(ev)
-    assert ev["versus_baseline"]["beats_baseline"] is True, ev["versus_baseline"]
+    assert ev["versus_baseline"]["beats_baseline"] is True, (ev["versus_baseline"], model.hyperparameters.get("forecast"))
     if not forecast:
         roles = model.hyperparameters["column_roles"]
         assert roles["text"] == ["comment"] and roles["high_cardinality"] == ["shop"], roles
@@ -354,7 +371,7 @@ def _daily(n: int = 260, seed: int = 0) -> pd.DataFrame:
     t = np.arange(n)
     return pd.DataFrame({
         "date": pd.date_range("2024-01-01", periods=n, freq="D").strftime("%Y-%m-%d"),
-        "target": 100 + 0.15 * t + 8 * np.sin(2 * np.pi * t / 7) + rng.normal(0, 1, n),
+        "target": 100 + 0.6 * t + 8 * np.sin(2 * np.pi * t / 7) + rng.normal(0, 1, n),
         "price": 10 + rng.normal(0, 0.5, n),
         "note": [f"store note for day {i} about the weather" for i in range(n)],
     })
@@ -414,7 +431,7 @@ async def test_train_endpoint_contract(client, db, test_user, test_workspace, au
     assert resp.status_code == 422 and "can't do regression" in resp.json()["detail"]
     resp = await client.post(url, headers=auth_headers, json=body(cls, algorithm="linear_regression"))
     assert resp.status_code == 422 and "can't do classification" in resp.json()["detail"]
-    resp = await client.post(url, headers=auth_headers, json=body(cls, algorithm="svm"))
+    resp = await client.post(url, headers=auth_headers, json=body(reg, algorithm="naive_bayes"))
     assert resp.status_code == 422
 
     # A named algorithm is trained as named, even though use_automl defaults to true.

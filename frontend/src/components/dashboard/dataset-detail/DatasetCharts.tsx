@@ -5,6 +5,7 @@ import {
   BarChart, Bar, CartesianGrid, Line, LineChart, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine,
 } from "recharts";
 import { Button } from "@/components/ui/button";
+import { Group, Notice, EmptyState, Table, Th, Td, InlineBar } from "@/components/workbench";
 import { humanizeColumnName } from "@/lib/utils";
 import { Eye, EyeOff } from "lucide-react";
 
@@ -26,10 +27,10 @@ interface DatasetChartsProps {
 
 export const SERIES = "var(--viz-series-1)";
 export const REFERENCE = "var(--viz-reference)";
-export const AXIS = { fontSize: 10, fill: "hsl(var(--muted-foreground))" };
-export const GRID = "hsl(var(--border))";
+export const AXIS = { fontSize: 11, fill: "hsl(var(--muted-foreground))" };
+export const GRID = "var(--viz-grid)";
 export const TOOLTIP = {
-  contentStyle: { backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 11 },
+  contentStyle: { backgroundColor: "hsl(var(--card))", border: "0.5px solid var(--separator)", borderRadius: 10, fontSize: 12, boxShadow: "0 4px 16px rgb(0 0 0 / 0.08)" },
   labelStyle: { color: "hsl(var(--muted-foreground))" },
   itemStyle: { color: "hsl(var(--foreground))" },
 };
@@ -151,7 +152,7 @@ export function Heatmap({ columns, values, scale, method }: { columns: string[];
             <tr>
               <th />
               {columns.map((c) => (
-                <th key={c} className="font-normal text-[9px] text-muted-foreground align-bottom" title={c}>
+                <th key={c} className="align-bottom text-[11px] font-normal text-muted-foreground" title={c}>
                   <div style={{ width: cell, writingMode: "vertical-rl", transform: "rotate(180deg)", maxHeight: 80 }} className="truncate">{label(c)}</div>
                 </th>
               ))}
@@ -160,15 +161,15 @@ export function Heatmap({ columns, values, scale, method }: { columns: string[];
           <tbody>
             {values.map((row, ri) => (
               <tr key={ri}>
-                <th className="font-normal text-[9px] text-muted-foreground text-right pr-1 whitespace-nowrap" title={columns[ri]}>{label(columns[ri])}</th>
+                <th className="whitespace-nowrap pr-1 text-right text-[11px] font-normal text-muted-foreground" title={columns[ri]}>{label(columns[ri])}</th>
                 {row.map((v, ci) => (
                   <td key={ci}
                     className="rounded-[3px] text-center align-middle"
-                    style={{ width: cell, height: cell, background: v == null ? "hsl(var(--muted) / 0.4)" : cellColor(v, scale) }}
+                    style={{ width: cell, height: cell, background: v == null ? "hsl(var(--fill))" : cellColor(v, scale) }}
                     title={`${columns[ri]} × ${columns[ci]}: ${v == null ? "not defined" : v.toFixed(3)}`}
                   >
                     {size <= 7 && v != null && (
-                      <span className="text-[9px] font-mono tabular-nums" style={{ color: "hsl(var(--foreground))" }}>
+                      <span className="text-[11px] tabular-nums" style={{ color: "hsl(var(--foreground))" }}>
                         {v.toFixed(2)}
                       </span>
                     )}
@@ -179,53 +180,53 @@ export function Heatmap({ columns, values, scale, method }: { columns: string[];
           </tbody>
         </table>
       </div>
-      <div className="flex items-center gap-1.5 mt-2" aria-hidden>
+      <div className="mt-3 flex items-center gap-1.5" aria-hidden>
         {stops.map((s) => (
           <div key={s} className="flex flex-col items-center gap-0.5">
             <div className="h-2.5 w-7 rounded-sm" style={{ background: cellColor(s, scale) }} />
-            <span className="text-[8px] text-muted-foreground tabular-nums">{s > 0 && scale === "diverging" ? `+${s}` : s}</span>
+            <span className="text-[11px] tabular-nums text-muted-foreground">{s > 0 && scale === "diverging" ? `+${s}` : s}</span>
           </div>
         ))}
       </div>
-      {method && HEATMAP_NOTES[method] && <p className="text-[10px] text-muted-foreground mt-1.5">{HEATMAP_NOTES[method]}</p>}
+      {method && HEATMAP_NOTES[method] && <p className="mt-2 text-subhead text-muted-foreground">{HEATMAP_NOTES[method]}</p>}
     </div>
   );
 }
 
 function MissingPatterns({ patterns, totalRows }: { patterns: MissingPattern[]; totalRows?: number }) {
   return (
-    <div className="rounded-lg border border-border/30 bg-muted/10 p-3 md:col-span-2">
-      <p className="text-[11px] font-semibold text-foreground">Missing-value patterns</p>
-      <p className="text-[10px] text-muted-foreground mb-2">
-        The most common combinations of columns missing in the same row{totalRows ? ` (of ${totalRows.toLocaleString()} rows)` : ""}.
-        Columns that go missing together often share a cause.
-      </p>
-      <table className="w-full text-[11px]">
+    <Group className="@3xl:col-span-2">
+      <div className="px-4 pt-3.5 pb-2">
+        <p className="text-callout font-medium text-foreground">Missing together</p>
+        <p className="mt-0.5 text-subhead text-muted-foreground">
+          The most common sets of columns empty in the same row{totalRows ? ` (of ${totalRows.toLocaleString()} rows)` : ""}. Columns
+          that go missing together often share a cause.
+        </p>
+      </div>
+      <Table>
         <thead>
-          <tr className="text-muted-foreground border-b border-border/40">
-            <th className="text-left font-medium py-1">Missing together</th>
-            <th className="text-right font-medium py-1">Rows</th>
-            <th className="text-right font-medium py-1 w-40">Share</th>
+          <tr>
+            <Th>Columns</Th>
+            <Th align="right">Rows</Th>
+            <Th className="w-44">Share</Th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border/20">
+        <tbody>
           {patterns.map((p, i) => (
             <tr key={i}>
-              <td className="py-1">{p.columns.map(humanizeColumnName).join(", ")}</td>
-              <td className="py-1 text-right font-mono tabular-nums">{p.rows.toLocaleString()}</td>
-              <td className="py-1">
-                <div className="flex items-center justify-end gap-2">
-                  <div className="h-1.5 w-24 rounded-full bg-muted overflow-hidden">
-                    <div className="h-full rounded-full" style={{ width: `${Math.min(100, p.pct)}%`, background: SERIES }} />
-                  </div>
-                  <span className="font-mono tabular-nums w-12 text-right">{p.pct}%</span>
-                </div>
-              </td>
+              <Td>{p.columns.map(humanizeColumnName).join(", ")}</Td>
+              <Td align="right">{p.rows.toLocaleString()}</Td>
+              <Td>
+                <span className="flex items-center gap-2">
+                  <InlineBar value={p.pct / 100} className="w-24" />
+                  <span className="w-12 text-right tabular-nums text-muted-foreground">{p.pct}%</span>
+                </span>
+              </Td>
             </tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </Group>
   );
 }
 
@@ -240,49 +241,47 @@ export function DatasetCharts({ visualizations, missingPatterns = [], totalRows 
   // Charts from before the analysis update carry hex colours and no column kinds.
   const outdated = sorted.length > 0 && !sorted.some((c) => c.options?.kind || c.options?.scale);
 
+  if (sorted.length === 0) {
+    return (
+      <Group>
+        <EmptyState icon={Eye} title="No charts yet" description="They appear when the analysis finishes." />
+      </Group>
+    );
+  }
   return (
-    <div className="p-4 space-y-3">
-      {sorted.length === 0 ? (
-        <div className="py-10 text-center">
-          <Eye className="h-8 w-8 mx-auto text-muted-foreground/20 mb-2" />
-          <p className="text-[11px] text-muted-foreground/60">No visualizations available yet.</p>
-          <p className="text-[10px] text-muted-foreground/40 mt-1">Run dataset analysis to generate charts.</p>
+    <div className="space-y-4">
+      {outdated && (
+        <Notice tone="info">
+          These charts come from an older analysis. Re-run it for signed and rank correlations, category associations, date
+          timelines and missing-value patterns.
+        </Notice>
+      )}
+      <div className="grid gap-4 @3xl:grid-cols-2">
+        {visible.map((chart, i) => (
+          <Group key={i} padded>
+            <p className="mb-3 text-callout font-medium text-foreground">{chart.title}</p>
+            {chart.type === "histogram" && <HistogramChart chart={chart} />}
+            {chart.type === "bar" && <BarChartViz chart={chart} />}
+            {chart.type === "line" && <DateLineChart chart={chart} />}
+            {chart.type === "heatmap" && (
+              <Heatmap
+                columns={chart.data.columns as string[]}
+                values={chart.data.values as (number | null)[][]}
+                scale={(chart.options?.scale as string) ?? "diverging"}
+                method={chart.options?.method as string | undefined}
+              />
+            )}
+          </Group>
+        ))}
+        {missingPatterns.length > 0 && <MissingPatterns patterns={missingPatterns} totalRows={totalRows} />}
+      </div>
+      {hiddenCount > 0 && (
+        <div className="flex justify-center">
+          <Button variant="secondary" size="sm" onClick={() => setShowAll(!showAll)}>
+            {showAll ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {showAll ? "Show fewer" : `Show all ${sorted.length} charts`}
+          </Button>
         </div>
-      ) : (
-        <>
-          {outdated && (
-            <p className="text-[10px] text-muted-foreground rounded-md border border-border/40 bg-muted/20 px-3 py-2">
-              These charts come from an older analysis. Re-run the analysis for signed and rank correlations,
-              category associations, date timelines and missing-value patterns.
-            </p>
-          )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {visible.map((chart, i) => (
-              <div key={i} className="rounded-lg border border-border/30 bg-muted/10 p-3">
-                <p className="text-[11px] font-semibold text-foreground mb-2">{chart.title}</p>
-                {chart.type === "histogram" && <HistogramChart chart={chart} />}
-                {chart.type === "bar" && <BarChartViz chart={chart} />}
-                {chart.type === "line" && <DateLineChart chart={chart} />}
-                {chart.type === "heatmap" && (
-                  <Heatmap
-                    columns={chart.data.columns as string[]}
-                    values={chart.data.values as (number | null)[][]}
-                    scale={(chart.options?.scale as string) ?? "diverging"}
-                    method={chart.options?.method as string | undefined}
-                  />
-                )}
-              </div>
-            ))}
-            {missingPatterns.length > 0 && <MissingPatterns patterns={missingPatterns} totalRows={totalRows} />}
-          </div>
-          {hiddenCount > 0 && (
-            <div className="text-center">
-              <Button variant="ghost" size="sm" className="h-7 text-[10px] text-muted-foreground" onClick={() => setShowAll(!showAll)}>
-                {showAll ? (<><EyeOff className="h-3 w-3 mr-1" />Show fewer</>) : (<><Eye className="h-3 w-3 mr-1" />Show all {sorted.length} charts</>)}
-              </Button>
-            </div>
-          )}
-        </>
       )}
     </div>
   );

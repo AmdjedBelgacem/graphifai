@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("animate-pulse rounded-lg bg-muted", className)}
+      className={cn("animate-pulse rounded-lg bg-fill", className)}
       {...props}
     />
   );
@@ -11,7 +11,7 @@ function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>)
 
 export function CardSkeleton() {
   return (
-    <div className="rounded-xl border bg-card shadow-xs">
+    <div className="rounded-[20px] bg-card shadow-xs">
       <div className="p-6 space-y-3">
         <Skeleton className="h-4 w-1/3" />
         <Skeleton className="h-3 w-1/2" />

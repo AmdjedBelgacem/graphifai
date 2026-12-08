@@ -1,7 +1,7 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { Group } from "@/components/workbench";
 
 interface FeatureSummary {
   feature: string;
@@ -17,6 +17,15 @@ interface SHAPSummaryChartProps {
   className?: string;
 }
 
+/** Dot colour: red for a positive effect, blue for a negative one, stronger with size. */
+function dotColor(shapVal: number) {
+  const norm = Math.tanh(shapVal / 0.5);
+  const intensity = Math.round((0.3 + Math.min(Math.abs(norm), 1) * 0.7) * 100);
+  const hue = norm > 0 ? "var(--viz-div-neg)" : "var(--viz-div-pos)";
+  return `color-mix(in oklab, ${hue} ${intensity}%, transparent)`;
+}
+
+/** Each column's average effect (bar) and one dot per sampled row (its effect, by colour). */
 export function SHAPSummaryChart({
   features,
   maxItems = 12,
@@ -27,72 +36,52 @@ export function SHAPSummaryChart({
     .slice(0, maxItems);
 
   const maxAbs = Math.max(...sorted.map((f) => f.mean_abs_shap), 0.001);
-  const barHeight = 28;
-
-  const colorScale = (shapVal: number) => {
-    const norm = Math.tanh(shapVal / 0.5);
-    if (norm > 0) {
-      const intensity = Math.min(Math.abs(norm), 1);
-      return `rgba(239, 68, 68, ${0.3 + intensity * 0.7})`;
-    } else {
-      const intensity = Math.min(Math.abs(norm), 1);
-      return `rgba(59, 130, 246, ${0.3 + intensity * 0.7})`;
-    }
-  };
 
   return (
-    <Card className={cn("border-border/60", className)}>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-[15px] font-semibold">SHAP Summary</CardTitle>
-        <p className="text-xs text-muted-foreground">
-          Feature impact distribution across samples. Color = feature value (red = high, blue = low).
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-1">
-        {sorted.map((feat, i) => {
-          const barWidth = (feat.mean_abs_shap / maxAbs) * 100;
-
-          return (
-            <div key={i} className="flex items-center gap-3" style={{ height: barHeight + 8 }}>
-              <span className="w-28 text-[11px] font-medium text-foreground truncate text-right shrink-0">
-                {feat.feature.replace(/_/g, " ")}
-              </span>
-              <div className="flex-1 relative">
-                <div className="absolute left-0 top-0 h-3 rounded-full bg-muted/30" style={{ width: "100%" }} />
+    <Group padded className={cn("space-y-1", className)}>
+      {sorted.map((feat, i) => {
+        const barWidth = (feat.mean_abs_shap / maxAbs) * 100;
+        return (
+          <div key={i} className="flex items-start gap-3 py-1.5">
+            <span className="w-24 shrink-0 truncate text-right text-subhead font-medium text-foreground @xl:w-32" title={feat.feature}>
+              {feat.feature.replace(/_/g, " ")}
+            </span>
+            <div className="min-w-0 flex-1 pt-1">
+              <div className="relative h-2.5 rounded-full bg-fill">
                 <div
-                  className="absolute left-0 top-0 h-3 rounded-full transition-all"
-                  style={{ width: `${barWidth}%`, background: "hsl(var(--primary) / 0.6)" }}
+                  className="absolute inset-y-0 left-0 rounded-full"
+                  style={{ width: `${barWidth}%`, background: "var(--viz-series-1)" }}
                 />
-                <div className="flex gap-0.5 mt-1 flex-wrap">
-                  {feat.shap_values.slice(0, 30).map((sv, j) => (
-                    <div
-                      key={j}
-                      className="w-1.5 h-1.5 rounded-full"
-                      style={{ backgroundColor: colorScale(sv) }}
-                      title={`SHAP: ${sv.toFixed(3)}, Value: ${feat.values[j]?.toFixed(2)}`}
-                    />
-                  ))}
-                </div>
               </div>
-              <span className="w-16 text-[10px] font-mono text-muted-foreground text-right shrink-0">
-                {feat.mean_abs_shap.toFixed(3)}
-              </span>
+              <div className="mt-1 flex flex-wrap gap-0.5">
+                {feat.shap_values.slice(0, 30).map((sv, j) => (
+                  <span
+                    key={j}
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: dotColor(sv) }}
+                    title={`SHAP: ${sv.toFixed(3)}, Value: ${feat.values[j]?.toFixed(2)}`}
+                  />
+                ))}
+              </div>
             </div>
-          );
-        })}
+            <span className="w-14 shrink-0 text-right text-subhead tabular-nums text-muted-foreground">
+              {feat.mean_abs_shap.toFixed(3)}
+            </span>
+          </div>
+        );
+      })}
 
-        <div className="flex items-center gap-4 mt-3 pt-3 border-t text-[10px] text-muted-foreground">
-          <div className="flex items-center gap-1.5">
-            <div className="w-2 h-2 rounded-full bg-rose-500" />
-            <span>High feature value</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <div className="w-2 h-2 rounded-full bg-sky-500" />
-            <span>Low feature value</span>
-          </div>
-          <span className="ml-auto">Dot size = sample</span>
-        </div>
-      </CardContent>
-    </Card>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-3 text-subhead text-muted-foreground hairline-t">
+        <span className="flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full" style={{ background: "var(--viz-div-neg)" }} aria-hidden />
+          Raises the prediction
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full" style={{ background: "var(--viz-div-pos)" }} aria-hidden />
+          Lowers the prediction
+        </span>
+        <span className="@xl:ml-auto">Bar: average effect · one dot per row</span>
+      </div>
+    </Group>
   );
 }

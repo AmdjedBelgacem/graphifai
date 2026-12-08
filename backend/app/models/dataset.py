@@ -46,6 +46,11 @@ class Dataset(TimestampMixin, Base):
     ai_summary: Mapped[dict | None] = mapped_column(JSONB)
     chat_history: Mapped[dict | None] = mapped_column(JSONB)
     is_training: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Prepared datasets: the dataset they were made from and the steps applied (app/services/recipes.py).
+    parent_dataset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("datasets.id", ondelete="SET NULL"), nullable=True
+    )
+    recipe: Mapped[dict | None] = mapped_column(JSONB)
     status: Mapped[JobStatus] = mapped_column(
         Enum(JobStatus, values_callable=lambda x: [e.value for e in x]),
         default=JobStatus.PENDING, nullable=False,

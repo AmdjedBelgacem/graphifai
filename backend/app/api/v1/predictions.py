@@ -12,6 +12,8 @@ from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import uploads
+from app.services.jobs import enqueue
 from app.api.deps import get_current_user, pagination_params, RBACRequire, resolve_workspace
 from app.db.session import get_db as get_db_session
 from app.models.dataset import JobStatus
@@ -131,7 +133,8 @@ async def realtime_prediction(
 @router.post("/batch", summary="Run batch predictions", description="Upload one or more CSV/Parquet/Excel/JSON files for bulk inference. Multiple files are concatenated into a single batch. Processing happens asynchronously via Celery.")
 async def batch_prediction(
     workspace: Workspace = Depends(resolve_workspace),
-    files: list[UploadFile] = File(...),
+    files: list[UploadFile] | None = File(None),
+    upload_keys: list[str] | None = Form(None, description="Instead of files: keys from datasets/upload-url"),
     model_id: uuid.UUID = Form(...),
     name: str | None = Form(None),
     user: User = Depends(get_current_user),
@@ -146,11 +149,18 @@ async def batch_prediction(
     if not model.model_s3_key:
         raise HTTPException(status_code=400, detail="Model artifact not found")
 
+    incoming = []  # (filename, bytes)
+    for key in upload_keys or []:
+        incoming.append((uploads.filename_of(key), await uploads.read(workspace.id, key)))
+    for f in files or []:
+        incoming.append((f.filename, await f.read()))
+    if not incoming:
+        raise HTTPException(status_code=422, detail="Send at least one file.")
+
     frames = []
     first_fmt = None
-    for f in files:
-        content = await f.read()
-        fmt = f.filename.rsplit(".", 1)[-1].lower() if f.filename else "csv"
+    for filename, content in incoming:
+        fmt = filename.rsplit(".", 1)[-1].lower() if filename else "csv"
         if first_fmt is None:
             first_fmt = fmt
         if fmt == "csv":
@@ -168,9 +178,11 @@ async def batch_prediction(
     out_bytes = combined.to_csv(index=False).encode()
 
     storage = StorageService()
-    batch_name = name or (f"Batch - {files[0].filename}" if files else "Batch Prediction")
+    batch_name = name or (f"Batch - {incoming[0][0]}" if incoming else "Batch Prediction")
     s3_key = storage.generate_key(workspace.id, "predictions", f"{batch_name}.csv")
     await storage.upload(s3_key, out_bytes)
+    for key in upload_keys or []:
+        await storage.delete(key)
 
     batch = PredictionBatch(
         workspace_id=workspace.id,
@@ -186,7 +198,7 @@ async def batch_prediction(
     await db.refresh(batch)
 
     from app.tasks.prediction import run_batch_prediction
-    run_batch_prediction.delay(str(batch.id))
+    await enqueue(run_batch_prediction, str(batch.id))
 
     return PredictionBatchResponse(
         id=batch.id,

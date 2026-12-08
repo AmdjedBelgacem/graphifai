@@ -3,6 +3,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { ChevronDown, Check } from "lucide-react";
+import { motion } from "motion/react";
 
 interface SelectContextValue {
   value: string;
@@ -79,9 +80,8 @@ const SelectTrigger = React.forwardRef<
       type="button"
       onClick={() => setOpen(!open)}
       className={cn(
-        "flex h-10 w-full items-center justify-between rounded-lg border border-input bg-transparent px-3 py-2 text-sm transition-smooth",
-        "placeholder:text-muted-foreground/50",
-        "focus:outline-none focus:ring-2 focus:ring-ring/20 focus:border-ring/30",
+        "flex h-9 w-full items-center justify-between gap-2 rounded-[9px] border border-input bg-card px-3 py-2 text-sm text-foreground transition-[border-color,box-shadow] duration-150 pointer-coarse:h-11",
+        "focus:outline-none focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-ring/40",
         "disabled:cursor-not-allowed disabled:opacity-40",
         className
       )}
@@ -90,7 +90,7 @@ const SelectTrigger = React.forwardRef<
       {children}
       <ChevronDown
         className={cn(
-          "h-4 w-4 text-muted-foreground transition-transform duration-200",
+          "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
           open && "rotate-180"
         )}
       />
@@ -122,15 +122,20 @@ function SelectContent({
 
   return (
     <div className="relative z-50" ref={ref}>
-      <div
+      <motion.div
+        role="listbox"
+        initial={{ opacity: 0, scale: 0.96, y: -4 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: "spring", stiffness: 500, damping: 35 }}
+        style={{ transformOrigin: "top" }}
         className={cn(
-          "absolute top-full mt-1 max-h-60 w-full min-w-[8rem] overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg animate-in fade-in-0 zoom-in-95",
+          "absolute top-full mt-1.5 max-h-64 w-full min-w-[8rem] overflow-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-xl ring-1 ring-black/[0.06] dark:ring-white/10",
           className
         )}
-        {...props}
+        {...(props as React.ComponentProps<typeof motion.div>)}
       >
         {children}
-      </div>
+      </motion.div>
     </div>
   );
 }
@@ -152,10 +157,9 @@ const SelectItem = React.forwardRef<HTMLButtonElement, SelectItemProps>(
         aria-selected={selected}
         onClick={() => onValueChange(itemValue)}
         className={cn(
-          "relative flex w-full cursor-default select-none items-center rounded-md py-2 pl-8 pr-2 text-sm outline-none",
-          "transition-smooth",
-          "hover:bg-accent hover:text-accent-foreground",
-          "focus:bg-accent focus:text-accent-foreground",
+          "relative flex w-full cursor-default select-none items-center rounded-[7px] py-1.5 pl-8 pr-2 text-left text-sm outline-none pointer-coarse:py-2.5",
+          "hover:bg-primary hover:text-primary-foreground",
+          "focus-visible:bg-primary focus-visible:text-primary-foreground",
           "data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
           className
         )}

@@ -1,8 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
-import { Toaster } from "sonner";
 import "./globals.css";
-import { Providers } from "./providers";
+import { Providers, ThemedToaster } from "./providers";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -59,8 +58,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 5,
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#fafafa" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0f" },
+    { media: "(prefers-color-scheme: light)", color: "#F5F5F7" },
+    { media: "(prefers-color-scheme: dark)", color: "#0F0F10" },
   ],
 };
 
@@ -92,13 +91,7 @@ export default function RootLayout({
       <body className="font-sans antialiased" suppressHydrationWarning>
         <Providers>
           {children}
-          <Toaster
-            richColors
-            position="top-right"
-            toastOptions={{
-              className: "text-sm",
-            }}
-          />
+          <ThemedToaster />
         </Providers>
       </body>
     </html>

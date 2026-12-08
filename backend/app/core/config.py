@@ -121,5 +121,95 @@ class Settings(BaseSettings):
         }
     )
 
+    # ── Hosted test deployment (Vercel + Supabase) ──────────────────────────────────────────────
+    # Everything above is the local Docker setup and stays the default. On Vercel (which sets
+    # VERCEL=1 in every function and build) the app switches by itself: jobs go to a Vercel Queue
+    # instead of Celery, files to Supabase Storage instead of MinIO, the database is Supabase's
+    # Postgres, and each job must finish inside one function call (see JOB_TIME_LIMIT).
+    VERCEL: bool = Field(default=False)
+    POSTGRES_URL: str = Field(default="")  # injected by the Supabase integration (pooled)
+    POSTGRES_URL_NON_POOLING: str = Field(default="")
+    SUPABASE_URL: str = Field(default="")
+    SUPABASE_SERVICE_ROLE_KEY: str = Field(default="")
+    SUPABASE_BUCKET: str = Field(default="graphifai")
+    SUPABASE_MAX_UPLOAD_MB: int = Field(default=50)  # the free plan's per-file limit
+    JOB_TIME_LIMIT: int = Field(default=270)  # seconds; Vercel Hobby stops a function at 300
+    # Comma-separated emails (or @domain) allowed to sign up on the hosted deployment; people
+    # invited to a workspace may always register. Empty = only invitations.
+    ALLOWED_SIGNUP_EMAILS: str = Field(default="")
+
+    @field_validator("VERCEL", mode="before")
+    @classmethod
+    def parse_vercel(cls, v: str | bool) -> bool:
+        if isinstance(v, str):
+            return v.strip().lower() in ("1", "true", "yes")
+        return bool(v)
+
+    @property
+    def hosted(self) -> bool:
+        """True on the Vercel + Supabase deployment."""
+        return self.VERCEL
+
+    @property
+    def job_time_limit(self) -> int | None:
+        """Seconds a whole background job may take, or None (local Celery: its own limits)."""
+        return self.JOB_TIME_LIMIT if self.hosted else None
+
+    # What a job may ask for on the hosted deployment: the search budget plus loading, cross-
+    # validation, the final fit and saving must stay inside JOB_TIME_LIMIT. Larger requests are
+    # lowered to these (not refused), and GET /platform tells the pages.
+    HOSTED_TRAIN_BUDGET: int = Field(default=120)
+    HOSTED_COMPETITION_BUDGET: int = Field(default=150)
+    HOSTED_COMPETITION_FOLDS: int = Field(default=5)
+
+    def capped_train_budget(self, seconds: int) -> int:
+        return min(seconds, self.HOSTED_TRAIN_BUDGET) if self.hosted else seconds
+
+    def capped_competition(self, time_budget: int, folds: int) -> tuple[int, int]:
+        if not self.hosted:
+            return time_budget, folds
+        return min(time_budget, self.HOSTED_COMPETITION_BUDGET), min(folds, self.HOSTED_COMPETITION_FOLDS)
+
+    def model_post_init(self, __context) -> None:
+        if not self.hosted:
+            return
+        web = self.FRONTEND_URL.rstrip("/")
+        if web and web not in self.CORS_ORIGINS:
+            self.CORS_ORIGINS = [*self.CORS_ORIGINS, web]  # the web project calls the API from its own origin
+        if self.POSTGRES_URL:
+            self.DATABASE_URL = asyncpg_url(self.POSTGRES_URL)
+            self.DATABASE_URL_SYNC = sync_url(self.POSTGRES_URL_NON_POOLING or self.POSTGRES_URL)
+        if self.JWT_SECRET in ("", "super-secret-key-change-in-production") or len(self.JWT_SECRET) < 32:
+            raise RuntimeError("JWT_SECRET must be set to a random value of at least 32 characters on the hosted "
+                               "deployment (it signs logins and seals saved API keys).")
+
+
+def _split_url(url: str):
+    from urllib.parse import parse_qsl, urlsplit
+
+    parts = urlsplit(url)
+    return parts, dict(parse_qsl(parts.query))
+
+
+def asyncpg_url(url: str) -> str:
+    """A Postgres URL as given by Supabase (postgres://…?sslmode=require&supa=…) rebuilt for
+    SQLAlchemy + asyncpg: asyncpg rejects libpq-only query options, so only ssl is kept."""
+    from urllib.parse import urlencode, urlunsplit
+
+    parts, query = _split_url(url)
+    ssl = query.get("sslmode", "require")
+    keep = {"ssl": "require" if ssl in ("require", "verify-ca", "verify-full", "prefer") else ssl}
+    return urlunsplit(("postgresql+asyncpg", parts.netloc, parts.path, urlencode(keep), ""))
+
+
+def sync_url(url: str) -> str:
+    """The same URL for psycopg2 (Alembic): every libpq option it understands is kept."""
+    from urllib.parse import urlencode, urlunsplit
+
+    parts, query = _split_url(url)
+    keep = {k: v for k, v in query.items() if k in ("sslmode", "connect_timeout", "application_name")}
+    keep.setdefault("sslmode", "require")
+    return urlunsplit(("postgresql", parts.netloc, parts.path, urlencode(keep), ""))
+
 
 settings = Settings()

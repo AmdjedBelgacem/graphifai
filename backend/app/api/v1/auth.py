@@ -5,9 +5,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytz
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile, status
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.secrets import SecretError, seal, unseal
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
@@ -114,12 +115,34 @@ async def _create_session(db: AsyncSession, user_id: uuid.UUID, request: Request
     await db.flush()
 
 
+async def _may_sign_up(db: AsyncSession, email: str) -> bool:
+    """Hosted deployment only: the email (or its @domain) is in ALLOWED_SIGNUP_EMAILS, or someone
+    invited it to a workspace and the invitation is still open."""
+    from app.models.invitation import Invitation
+
+    email = email.strip().lower()
+    allowed = {e.strip().lower() for e in settings.ALLOWED_SIGNUP_EMAILS.split(",") if e.strip()}
+    if email in allowed or ("@" + email.rsplit("@", 1)[-1]) in allowed:
+        return True
+    invited = await db.scalar(select(Invitation.id).where(
+        func.lower(Invitation.email) == email,
+        Invitation.accepted_at.is_(None),
+        Invitation.expires_at > datetime.now(timezone.utc),
+    ).limit(1))
+    return invited is not None
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(
     body: SignupRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
+    if settings.hosted and not await _may_sign_up(db, body.email):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sign-up on this test deployment is by invitation. Ask the owner to invite this email address.",
+        )
     existing_email = await db.scalar(select(User).where(User.email == body.email))
     if existing_email:
         raise HTTPException(
@@ -355,7 +378,7 @@ async def update_llm_settings(
     db: AsyncSession = Depends(get_db),
 ) -> LLMSettingsResponse:
     if body.api_key is not None:
-        user.llm_api_key = body.api_key if body.api_key else None
+        user.llm_api_key = seal(body.api_key) if body.api_key else None
     if body.base_url is not None:
         user.llm_base_url = body.base_url if body.base_url else None
     if body.model is not None:
@@ -370,6 +393,10 @@ async def update_llm_settings(
 
 
 def _mask_key(key: str) -> str:
+    try:
+        key = unseal(key) or ""
+    except SecretError:
+        return "unreadable: enter it again"
     if len(key) <= 8:
         return "***"
     return key[:4] + "***" + key[-4:]
@@ -422,7 +449,7 @@ async def add_llm_config(
         "id": new_id,
         "name": body.name,
         "base_url": body.base_url,
-        "api_key": body.api_key,
+        "api_key": seal(body.api_key),
         "model": body.model,
         "is_default": body.is_default,
     }

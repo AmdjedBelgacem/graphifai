@@ -1,43 +1,32 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import { Sparkles } from "lucide-react";
+import { Properties } from "@/components/workbench";
 
-interface ConfigItem {
-  label: string;
-  value: string;
-  isStatus?: boolean;
-}
-
-interface ModelConfigCardProps {
+interface ModelConfigProps {
   algorithm?: string;
-  task?: string;
-  targetColumn?: string;
   framework?: string;
   featureCount?: number;
   hyperparameters?: Record<string, any>;
-  createdAt?: string;
-  isDeployed?: boolean;
   bestModelName?: string;
   ensembleModels?: string[];
   automlDetails?: Record<string, any>;
-  className?: string;
 }
 
-export function ModelConfigCard({
+/**
+ * How the model was trained, as inspector properties: the AutoML winner, features,
+ * forecast set-up, encoded columns, class balance, tuning and the columns left out.
+ * (Algorithm, task, target and live status sit in the inspector's Model block.)
+ */
+export function ModelConfig({
   algorithm,
-  task,
-  targetColumn,
   framework,
   featureCount,
   hyperparameters,
-  createdAt,
-  isDeployed,
   bestModelName,
   ensembleModels,
   automlDetails,
-  className,
-}: ModelConfigCardProps) {
+}: ModelConfigProps) {
   const isAutoML = algorithm === "auto" || algorithm === "autogluon" || !!automlDetails;
   // Columns training left out (identifiers, constants, empty columns), with the reason.
   const dropped = Object.entries(
@@ -59,96 +48,40 @@ export function ModelConfigCard({
     | { horizon?: number; date_column?: string; learns?: string }
     | undefined;
 
-  const items: ConfigItem[] = [
-    algorithm && {
-      label: "Architecture",
-      value: isAutoML ? "AutoML" : algorithm.replace(/_/g, " "),
-    },
-    bestModelName && {
-      label: "Best Model",
-      value: bestModelName.replace(/_/g, " "),
-    },
-    framework && framework !== "auto" && framework !== "automl" && {
-      label: "Framework",
-      value: framework,
-    },
-    automlDetails?.engine && {
-      label: "AutoML Engine",
-      value: automlDetails.engine,
-    },
-    ensembleModels && ensembleModels.length > 0 && {
-      label: "Models Compared",
-      value: `${ensembleModels.length} candidates`,
-    },
-    createdAt && { label: "Training Date", value: createdAt },
-    featureCount !== undefined && {
-      label: "Features",
-      value: `${featureCount} columns`,
-    },
+  const items = [
+    bestModelName && { label: "Best model", value: <span className="capitalize">{bestModelName.replace(/_/g, " ")}</span> },
+    framework && framework !== "auto" && framework !== "automl" && { label: "Framework", value: framework },
+    automlDetails?.engine && { label: "AutoML engine", value: <span className="capitalize">{automlDetails.engine}</span> },
+    ensembleModels && ensembleModels.length > 0 && { label: "Compared", value: `${ensembleModels.length} candidates` },
+    featureCount !== undefined && { label: "Features", value: `${featureCount} columns` },
     forecast?.horizon && {
       label: "Forecast",
       value: `${forecast.horizon} step${forecast.horizon === 1 ? "" : "s"} ahead by ${forecast.date_column}${forecast.learns ? `, learns ${forecast.learns}` : ""}`,
     },
-    !!roles.text?.length && {
-      label: "Text (word features)",
-      value: roles.text.join(", "),
-    },
-    !!roles.high_cardinality?.length && {
-      label: "Target-encoded",
-      value: roles.high_cardinality.join(", "),
-    },
+    !!roles.text?.length && { label: "Text (words)", value: roles.text.join(", ") },
+    !!roles.high_cardinality?.length && { label: "Target-encoded", value: roles.high_cardinality.join(", ") },
     balance && {
-      label: "Class Balance",
+      label: "Class balance",
       value: balance === "class_weight" ? "balanced class weights" : "balanced sample weights",
     },
-    tuningText && {
-      label: "Tuning",
-      value: tuningText,
-    },
-    dropped.length > 0 && {
-      label: "Left Out",
-      value: dropped.map(([col, reason]) => `${col} (${reason})`).join(", "),
-    },
-    {
-      label: "Status",
-      value: isDeployed ? "Production Ready" : "Completed",
-      isStatus: true,
-    },
-  ].filter(Boolean) as ConfigItem[];
+    tuningText && { label: "Tuning", value: tuningText },
+    dropped.length > 0 && { label: "Left out", value: dropped.map(([col, reason]) => `${col} (${reason})`).join(", ") },
+  ].filter(Boolean) as { label: string; value: React.ReactNode }[];
 
   return (
-    <Card className={cn("border border-border/60", className)}>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-sm font-semibold">Model Config</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {items.map((item) => (
-          <div
-            key={item.label}
-            className="flex items-center justify-between"
-          >
-            <span className="text-xs text-muted-foreground">{item.label}</span>
-            {item.isStatus ? (
-              <span className="flex items-center gap-1.5 text-xs font-medium">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                {item.value}
-              </span>
-            ) : (
-              <span className="text-xs font-medium capitalize">{item.value}</span>
-            )}
-          </div>
-        ))}
-        {isAutoML && (
-          <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2.5 text-[11px] text-muted-foreground">
-            <span className="font-semibold text-amber-600 dark:text-amber-400">AutoML</span>
-            {" \u2014 "}Algorithm was automatically selected via {automlDetails?.engine || "AutoML"}. {
-              ensembleModels && ensembleModels.length > 0
-                ? `Ensemble of ${ensembleModels.length} models.`
-                : "Single best model selected."
-            }
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <div className="space-y-3">
+      {items.length > 0 ? <Properties items={items} /> : <p className="text-subhead text-muted-foreground">Default settings.</p>}
+      {isAutoML && (
+        <p className="flex gap-2 text-subhead text-muted-foreground">
+          <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+          <span>
+            Algorithm chosen automatically by {automlDetails?.engine || "AutoML"}.{" "}
+            {ensembleModels && ensembleModels.length > 0
+              ? `Ensemble of ${ensembleModels.length} models.`
+              : "Single best model selected."}
+          </span>
+        </p>
+      )}
+    </div>
   );
 }

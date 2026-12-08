@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { apiClient } from "@/lib/api-client";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Notice } from "@/components/workbench";
+import { AuthPanel, Spinner } from "@/components/auth/AuthPanel";
 import { toast } from "sonner";
 
 export default function AcceptInvitePage() {
@@ -34,29 +35,31 @@ export default function AcceptInvitePage() {
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Card>
-          <CardContent className="p-8">
-            <p>Accepting invitation...</p>
-          </CardContent>
-        </Card>
-      </div>
+      <AuthPanel title="Accepting invitation…">
+        <div className="flex items-center justify-center gap-2 text-callout text-muted-foreground">
+          <Spinner />
+          This only takes a moment.
+        </div>
+      </AuthPanel>
     );
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center">
-      <Card>
-        <CardHeader>
-          <CardTitle>Welcome!</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <p>You have joined <strong>{workspaceName}</strong></p>
-          <Button onClick={() => router.push("/onboarding")} className="w-full">
-            Go to Workspaces
-          </Button>
-        </CardContent>
-      </Card>
-    </div>
+    <AuthPanel title="Welcome!">
+      <div className="space-y-4">
+        {workspaceName ? (
+          <Notice tone="success" title="Invitation accepted">
+            You have joined <span className="font-medium text-foreground">{workspaceName}</span>
+          </Notice>
+        ) : (
+          <Notice tone="destructive" title="Invitation not accepted">
+            Invalid or expired invitation
+          </Notice>
+        )}
+        <Button onClick={() => router.push("/onboarding")} className="w-full">
+          Go to Workspaces
+        </Button>
+      </div>
+    </AuthPanel>
   );
 }

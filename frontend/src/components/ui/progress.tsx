@@ -21,15 +21,15 @@ const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
         aria-valuemin={0}
         aria-valuemax={max}
         className={cn(
-          "relative h-2 w-full overflow-hidden rounded-full bg-muted",
+          "relative h-1.5 w-full overflow-hidden rounded-full bg-fill",
           className
         )}
         {...props}
       >
         <div
           className={cn(
-            "h-full rounded-full transition-all duration-500 ease-out",
-            indicatorClassName ?? "bg-foreground"
+            "h-full rounded-full transition-[width] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]",
+            indicatorClassName ?? "bg-primary"
           )}
           style={{ width: `${percentage}%` }}
         />

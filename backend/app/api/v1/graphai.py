@@ -66,20 +66,9 @@ DEFAULT_SYSTEM_PROMPT = (
 
 
 def _resolve_llm_kwargs(user: User) -> dict:
-    kwargs: dict = {}
-    configs = user.llm_configs if isinstance(user.llm_configs, list) else []
-    default_cfg = next((c for c in configs if c.get("is_default")), None)
-    if default_cfg:
-        kwargs["api_key"] = default_cfg["api_key"]
-        kwargs["base_url"] = default_cfg["base_url"]
-        kwargs["model"] = default_cfg["model"]
-    elif user.llm_api_key:
-        kwargs["api_key"] = user.llm_api_key
-        if user.llm_base_url:
-            kwargs["base_url"] = user.llm_base_url
-        if user.llm_model:
-            kwargs["model"] = user.llm_model
-    return kwargs
+    from app.services.llm import user_llm_kwargs
+
+    return user_llm_kwargs(user)
 
 
 def _build_context_block(context: GraphaiContextData) -> str:

@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { cn } from "@/lib/utils";
+import { AnimatedRing } from "@/components/motion";
 
 interface QualityRingProps {
   score: number;
@@ -10,10 +10,11 @@ interface QualityRingProps {
   className?: string;
 }
 
+/** Status colours from the theme (light and dark validated separately). */
 export function getQualityColor(score: number): string {
-  if (score >= 95) return "hsl(142, 76%, 36%)";
-  if (score >= 80) return "hsl(38, 92%, 50%)";
-  return "hsl(0, 72%, 51%)";
+  if (score >= 95) return "hsl(var(--success))";
+  if (score >= 80) return "hsl(var(--warning))";
+  return "hsl(var(--destructive))";
 }
 
 export function getQualityLabel(score: number): string {
@@ -23,57 +24,25 @@ export function getQualityLabel(score: number): string {
   return "Poor";
 }
 
-export const QualityRing = memo(function QualityRing({
-  score,
-  size = 120,
-  strokeWidth = 8,
-  className,
-}: QualityRingProps) {
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (score / 100) * circumference;
-  const color = getQualityColor(score);
-
+/** The ring fills to the score once; big rings also name the grade. */
+export const QualityRing = memo(function QualityRing({ score, size = 120, strokeWidth = 8, className }: QualityRingProps) {
   return (
-    <div className={cn("relative inline-flex items-center justify-center", className)}>
-      <svg
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        className="-rotate-90"
-        aria-hidden="true"
-      >
-        {/* Track */}
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="hsl(var(--muted))"
-          strokeWidth={strokeWidth}
-        />
-        {/* Fill */}
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={color}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          className="quality-ring-fill"
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-bold tracking-tight text-foreground" style={{ fontSize: size * 0.18 }}>
-          {score.toFixed(0)}%
-        </span>
-        <span className="font-medium text-muted-foreground" style={{ fontSize: Math.max(size * 0.085, 8) }}>
+    <AnimatedRing
+      value={score / 100}
+      size={size}
+      stroke={strokeWidth}
+      color={getQualityColor(score)}
+      className={className}
+      label={`Quality ${score.toFixed(0)} out of 100, ${getQualityLabel(score)}`}
+    >
+      <span className="font-bold tabular-nums tracking-tight text-foreground" style={{ fontSize: size * 0.24 }}>
+        {score.toFixed(0)}
+      </span>
+      {size >= 100 && (
+        <span className="font-medium text-muted-foreground" style={{ fontSize: Math.max(size * 0.09, 11) }}>
           {getQualityLabel(score)}
         </span>
-      </div>
-    </div>
+      )}
+    </AnimatedRing>
   );
 });

@@ -15,18 +15,18 @@ logger = logging.getLogger(__name__)
 RANDOM_STATE = 42
 
 # Which manual algorithm fits which task (the single list: /train validates against it).
-ALGORITHMS_BY_TASK = {
-    "classification": ("random_forest", "gradient_boosting", "xgboost", "lightgbm", "logistic_regression"),
-    "regression": ("random_forest", "gradient_boosting", "xgboost", "lightgbm", "linear_regression"),
-}
+from app.services.estimators import ALGORITHMS_BY_TASK  # noqa: E402  (re-exported: the API and tests read it here)
 AUTOML_KEYS = ("auto", "flaml")
 
 from app.core.config import settings
 from app.db.session import create_async_session
 from app.models.dataset import Dataset, JobStatus
 from app.models.model import Model, ModelTask
-from app.services import evaluation
-from app.services.features import DateFeatures, TextFeatures, detect_column_roles
+from app.services import diagnostics, evaluation
+from app.services.environment import environment
+from app.services.features import DateFeatures, TextFeatures, detect_column_roles, to_number
+from app.services.encoders import CnnImageFeatures, TransformerTextFeatures
+from app.services.images import ImageFeatures
 from app.services.inference import _as_text as as_text
 from app.services.notification_service import send_notification
 from app.services.storage import StorageService
@@ -34,7 +34,9 @@ from app.tasks.celery_app import celery_app
 
 
 def _publish_progress(model_id: str, step: str, progress: int, message: str, metrics: dict | None = None):
-    """Publish training progress to Redis pub/sub for SSE streaming."""
+    """Publish training progress to Redis pub/sub for SSE streaming (not on the hosted deployment)."""
+    if settings.hosted:
+        return
     try:
         import json
         import redis
@@ -82,8 +84,7 @@ def train_model(self, model_id: str):
 
 
 async def _run_training(model_id: str) -> dict:
-    import mlflow
-    import mlflow.sklearn
+    from app.services.tracking import tracker as mlflow
     from sklearn.base import clone
     from sklearn.model_selection import train_test_split
     from sklearn.pipeline import Pipeline
@@ -119,7 +120,8 @@ async def _run_training(model_id: str) -> dict:
                 features = forecast.columns
                 split_strategy = "time order"
                 model_record.task = ModelTask.REGRESSION
-                model_record.feature_columns = [forecast.date_column]  # the only input; the rest comes from the stored series
+                # The only inputs (date; series and known-ahead columns for a panel); the rest comes from the stored series.
+                model_record.feature_columns = list(getattr(forecast, "input_columns", [forecast.date_column]))
                 model_record.hyperparameters = {
                     **(model_record.hyperparameters or {}),
                     "column_roles": roles.summary(), "forecast": forecast.summary(),
@@ -151,7 +153,7 @@ async def _run_training(model_id: str) -> dict:
                 # Same input typing as at prediction time (see inference.prepare_input):
                 # numbers coerced (junk -> missing), categories compared as text.
                 for col in roles.numeric:
-                    X[col] = pd.to_numeric(X[col], errors="coerce").replace([np.inf, -np.inf], np.nan).astype(float)
+                    X[col] = to_number(X[col])
                 for col in roles.categorical + roles.high_cardinality:
                     X[col] = X[col].astype(object).map(as_text)
                 for col in roles.text:
@@ -237,8 +239,13 @@ async def _run_training(model_id: str) -> dict:
                 target_type = "multiclass" if len(label_encoders["__target__"].classes_) > 2 else "binary"
             else:
                 target_type = "continuous"
-            preprocessor = _build_preprocessor(numeric_cols, categorical_cols, roles.dates,
-                                               roles.text, roles.high_cardinality, target_type)
+            preprocessor = _build_preprocessor(
+                numeric_cols, categorical_cols, roles.dates, roles.text, roles.high_cardinality, target_type,
+                image_cols=roles.images, text_topics=int(model_record.hyperparameters.get("text_topics") or 0),
+                image_encoder=model_record.hyperparameters.get("image_encoder") or "handmade",
+                text_encoder=model_record.hyperparameters.get("text_encoder") or "tfidf",
+                encoder_epochs=int(model_record.hyperparameters.get("encoder_epochs") or 0),
+            )
 
             # Imbalanced classes: weight each class by its inverse frequency.
             use_balanced = False
@@ -287,9 +294,8 @@ async def _run_training(model_id: str) -> dict:
             else:
                 hp = model_record.hyperparameters
                 estimator = _build_model(model_record.algorithm, hp, model_record.task, use_balanced)
-                if use_balanced and not _supports_class_weight(estimator):
-                    from sklearn.utils.class_weight import compute_sample_weight
-                    fit_params["model__sample_weight"] = compute_sample_weight("balanced", y_train)
+                if use_balanced:
+                    fit_params.update(_balance_fit_params(estimator, y_train))
                 if hp.get("tune"):
                     from app.services import tuning
 
@@ -332,10 +338,14 @@ async def _run_training(model_id: str) -> dict:
             if model_record.task == ModelTask.CLASSIFICATION:
                 # What the notebook repeats: how classes were balanced, if at all.
                 balance = None
+                from app.services.estimators import balanced_by_class_weight
+
                 if "model__sample_weight" in fit_params:
                     balance = "sample_weight"
-                elif estimator.get_params().get("class_weight") == "balanced":
+                elif balanced_by_class_weight(estimator):
                     balance = "class_weight"
+                elif use_balanced:
+                    balance = "unsupported"  # k-NN takes neither class nor sample weights
                 model_record.hyperparameters = {**model_record.hyperparameters, "class_balance": balance}
 
             is_classification = model_record.task == ModelTask.CLASSIFICATION
@@ -350,26 +360,38 @@ async def _run_training(model_id: str) -> dict:
                 fit_params=fit_params, time_ordered=is_time_series, seed=RANDOM_STATE, n_classes=n_classes,
             )
             if forecast:
-                # Level or change since the last known value: keep whichever
-                # cross-validates better (change follows trends trees can't).
+                # Level, change since the last known value, or (seasonal data) change since the
+                # same point one season back: keep whichever cross-validates best. Changes follow
+                # trends trees can't extrapolate; the seasonal change also removes the cycle.
                 from app.services.features import ChangeFromLast
+                from app.services.forecast_panel import seasonal_naive_column
 
-                change = ChangeFromLast(clone(pipeline), f"{target}_lag_{forecast.horizon}")
-                cv_change = evaluation.cross_validate(
-                    change, X_train, y_train, model_record.task.value, cv_folds,
-                    fit_params=fit_params, time_ordered=True, seed=RANDOM_STATE,
-                )
-                level_r2 = cv["metrics"]["r2"]["mean"] if cv else None
-                change_r2 = cv_change["metrics"]["r2"]["mean"] if cv_change else None
-                use_change = change_r2 is not None and (level_r2 is None or change_r2 > level_r2)
-                if use_change:
-                    pipeline, cv = change, cv_change
+                candidates = {"level": (pipeline, cv)}
+                bases = {"change since last known value": f"{target}_lag_{forecast.horizon}"}
+                seasonal = seasonal_naive_column(forecast)
+                if seasonal and seasonal not in bases.values():
+                    bases["change since the same point last season"] = seasonal
+                for label, base_col in bases.items():
+                    wrapped = ChangeFromLast(clone(pipeline), base_col)
+                    candidates[label] = (wrapped, evaluation.cross_validate(
+                        wrapped, X_train, y_train, model_record.task.value, cv_folds,
+                        fit_params=fit_params, time_ordered=True, seed=RANDOM_STATE,
+                    ))
+
+                def r2_of(item):
+                    return item[1]["metrics"]["r2"]["mean"] if item[1] else None
+
+                scores = {label: r2_of(item) for label, item in candidates.items()}
+                learns = max((k for k in scores if scores[k] is not None), key=lambda k: scores[k], default="level")
+                pipeline, cv = candidates[learns]
                 model_record.hyperparameters = {
                     **model_record.hyperparameters,
                     "forecast": {
                         **model_record.hyperparameters["forecast"],
-                        "learns": "change since last known value" if use_change else "level",
-                        "cv_r2": {"level": level_r2, "change": change_r2},
+                        "learns": learns,
+                        "cv_r2": {("change" if k == "change since last known value" else
+                                   "seasonal_change" if k.startswith("change since the same") else k): v
+                                  for k, v in scores.items()},
                     },
                 }
             if cv:
@@ -387,6 +409,16 @@ async def _run_training(model_id: str) -> dict:
                 full[:, np.asarray(pipeline.classes_).astype(int)] = y_proba
                 y_proba = full
 
+            # Binary models: the yes/no cut-off, chosen on out-of-fold training
+            # predictions (never the test rows) and applied by every prediction path.
+            threshold = None
+            if is_classification and n_classes == 2 and y_proba is not None and cv:
+                fixed = model_record.hyperparameters.get("threshold")
+                threshold = diagnostics.choose_threshold(
+                    y_train, cv.get("oof_proba"), fixed=float(fixed) if fixed is not None else None)
+                if threshold:
+                    y_pred = diagnostics.apply_threshold(y_proba, threshold["value"])
+
             _publish_progress(model_id, "training_complete", 60, f"Training complete with {model_record.algorithm}")
 
             # ── Evaluation on the held-out rows ──
@@ -399,8 +431,16 @@ async def _run_training(model_id: str) -> dict:
                 class_labels=model_record.class_names if is_classification else None,
                 cv=cv, conformal=conformal, n_train=len(X_train), n_test=len(X_test),
                 split=split_strategy,
-                base=evaluation.naive_baseline(y_test, naive_test, y_train, forecast.horizon) if forecast else None,
+                base=evaluation.naive_baseline(y_test, naive_test["test"], y_train, forecast.horizon,
+                                               season_lag=naive_test.get("season_lag")) if forecast else None,
             )
+            _publish_progress(model_id, "diagnostics", 65, "Diagnostics: intervals, groups, learning curve")
+            model_record.evaluation.update(_diagnostics(
+                pipeline=pipeline, model_record=model_record, df=df, features=features,
+                X_train=X_train, y_train=y_train, X_test=X_test, y_test=y_test, y_pred=y_pred, y_proba=y_proba,
+                n_classes=n_classes, threshold=threshold, fit_params=fit_params, is_forecast=bool(forecast),
+                numeric_cols=list(numeric_cols),
+            ))
             if forecast:
                 model_record.evaluation["plots"]["forecast"] = _forecast_plot(
                     pipeline, forecast, X_train, y_train, X_test, y_test, y_pred, conformal,
@@ -454,10 +494,17 @@ async def _run_training(model_id: str) -> dict:
                 },
                 "conformal": conformal,
                 "forecast": forecast,
+                "threshold": threshold["value"] if threshold else None,
+                "environment": environment(),
+                # Training rows as the model saw them, for drift checks (monitoring.py); forecasts
+                # compare their stored series instead.
+                "reference": None if forecast else X_train.sample(n=min(2000, len(X_train)), random_state=RANDOM_STATE),
             }, model_buffer)
             model_s3_key = f"models/{model_record.id}/model.pkl"
             await storage.upload(model_s3_key, model_buffer.getvalue())
             model_record.model_s3_key = model_s3_key
+            if (model_record.hyperparameters or {}).get("auto_deploy"):
+                await _auto_deploy(db, model_record)
 
             # Send notification
             try:
@@ -488,42 +535,190 @@ async def _run_training(model_id: str) -> dict:
             mlflow.end_run()
 
 
+def _diagnostics(*, pipeline, model_record: Model, df: pd.DataFrame, features: list[str], X_train, y_train,
+                 X_test, y_test, y_pred, y_proba, n_classes, threshold, fit_params: dict, is_forecast: bool,
+                 numeric_cols: list[str]) -> dict:
+    """Everything in ``diagnostics`` for the finished model; each part is skipped on its own if it fails."""
+    from sklearn.base import clone
+
+    task = model_record.task.value
+    is_class = task == "classification"
+    out: dict = {}
+
+    def predict(model, X):
+        if threshold is not None:
+            return diagnostics.apply_threshold(model.predict_proba(X), threshold["value"])
+        return model.predict(X)
+
+    def attempt(name, fn):
+        try:
+            value = fn()
+            if value:
+                out[name] = value
+        except Exception:
+            logger.warning(f"Diagnostics: {name} failed", exc_info=True)
+
+    attempt("test_intervals", lambda: diagnostics.metric_intervals(task, y_test, y_pred, y_proba, n_classes))
+    if threshold:
+        attempt("threshold", lambda: {**threshold, **diagnostics.threshold_table(y_test, y_proba[:, 1], threshold["value"])})
+
+    group_column = model_record.hyperparameters.get("group_column")
+    if group_column and not is_forecast and group_column in df.columns:
+        attempt("groups", lambda: {"column": group_column, **(diagnostics.group_metrics(
+            task, df.loc[X_test.index, group_column], y_test, y_pred, n_classes) or {})})
+
+    if not is_forecast:
+        weights = fit_params.get("model__sample_weight")
+        index_of = {k: i for i, k in enumerate(X_train.index)}
+
+        def make_fitted(X, y):
+            params = {}
+            if weights is not None:
+                params["model__sample_weight"] = np.asarray(weights)[[index_of[k] for k in X.index]]
+            return clone(pipeline).fit(X, y, **params)
+
+        attempt("learning_curve", lambda: diagnostics.learning_curve(
+            make_fitted, X_train, y_train, X_test, y_test, task, n_classes, predict=predict))
+
+    primary = evaluation.PRIMARY_METRIC[task]
+
+    def score(X):
+        pred = predict(pipeline, X)
+        m = (evaluation.classification_metrics(y_test, pred, None, n_classes) if is_class
+             else evaluation.regression_metrics(y_test, pred))
+        return m[primary]
+
+    attempt("permutation_importance", lambda: {"metric": primary, **(diagnostics.permutation_importance(
+        score, X_test, features) or {})})
+
+    if not is_forecast:
+        ranking = [r["feature"] for r in (out.get("permutation_importance") or {}).get("features", [])]
+        top = (ranking or list(features))[:4]
+        sample = X_test.head(200)
+
+        # One class's probability: the positive class (binary) or the most common class.
+        shown = 1 if n_classes == 2 else int(np.bincount(np.asarray(y_train, dtype=int)).argmax()) if is_class else None
+        position = {int(c): i for i, c in enumerate(np.asarray(pipeline.classes_).astype(int))} if is_class else {}
+
+        def output(X):
+            if is_class:
+                return pipeline.predict_proba(X)[:, position[shown]]
+            return pipeline.predict(X)
+
+        attempt("partial_dependence", lambda: {
+            "output": f"probability of {(model_record.class_names or [])[shown]}" if is_class else "prediction",
+            "features": diagnostics.partial_dependence(output, sample, top, set(numeric_cols)),
+        })
+    return out
+
+
+async def _auto_deploy(db, model_record: Model) -> None:
+    """Champion / challenger: deploy this version unless the deployed one scores clearly better.
+
+    "Clearly" = by more than max(0.01, the deployed version's cross-validation std) on the primary
+    metric (f1_macro / r2, both higher-is-better). Test sets differ between versions trained on
+    different data, so a tie goes to the newer model, which has seen the more recent rows.
+    """
+    from sqlalchemy import select
+
+    from app.services.evaluation import PRIMARY_METRIC
+
+    primary = PRIMARY_METRIC[model_record.task.value]
+    current = (await db.execute(select(Model).where(
+        Model.workspace_id == model_record.workspace_id, Model.name == model_record.name,
+        Model.is_deployed.is_(True), Model.id != model_record.id,
+    ))).scalars().all()
+    new_score = (model_record.metrics or {}).get(primary)
+    champion = max(current, key=lambda m: m.version) if current else None
+    old_score = (champion.metrics or {}).get(primary) if champion else None
+    cv_std = ((((champion.evaluation or {}).get("cross_validation") or {}).get("metrics") or {})
+              .get(primary) or {}).get("std") if champion else None
+    tolerance = max(0.01, cv_std or 0.0)
+    if champion is None or old_score is None or (new_score is not None and new_score >= old_score - tolerance):
+        for other in current:
+            other.is_deployed = False
+        model_record.is_deployed = True
+        result = (f"deployed: {primary} {new_score:.4f}" + (f" vs v{champion.version} {old_score:.4f}" if champion and old_score is not None else
+                  " (no version was deployed)"))
+    else:
+        model_record.is_deployed = False
+        result = (f"kept v{champion.version}: its {primary} {old_score:.4f} beats {new_score if new_score is None else round(new_score, 4)} "
+                  f"by more than {tolerance:.3f}")
+    model_record.hyperparameters = {**(model_record.hyperparameters or {}), "auto_deploy_result": result}
+
+
 def _forecast_data(model_record: Model, df: pd.DataFrame):
-    """Rows, split and naive forecast for a forecasting model.
+    """Rows, split and baseline forecast for a forecasting model.
 
     Other numeric columns enter only through their value ``horizon`` steps
     back (their value on the forecast date isn't known yet); text and date
-    columns are left out for the same reason.
+    columns are left out for the same reason. Known-ahead columns
+    (``hyperparameters.known_columns``) are the exception: used at the date
+    itself. A ``series_column`` makes it a panel (forecast_panel.py).
+
+    The baseline is the naive forecast (value ``horizon`` steps earlier) or,
+    when the dates have a season and it did better on the training rows, the
+    seasonal naive forecast (value one whole season back).
     """
     from app.services.features import ColumnRoles, ForecastError, forecast_frame, make_forecast_spec, prepare_series
+    from app.services.forecast_panel import (
+        make_panel_spec, prepare_panel, seasonal_naive_column, split_at_common_date, training_rows,
+    )
 
     target, date_col = model_record.target_column, model_record.date_column
     horizon = int(model_record.forecast_horizon or 30)
-    candidates = [c for c in (model_record.feature_columns or []) if c in df.columns and c not in (target, date_col)]
+    hp = model_record.hyperparameters or {}
+    series_col = hp.get("series_column") or None
+    known = [c for c in (hp.get("known_columns") or []) if c in df.columns]
+    special = {target, date_col, series_col, *known}
+    candidates = [c for c in (model_record.feature_columns or []) if c in df.columns and c not in special]
     found = detect_column_roles(df[candidates]) if candidates else ColumnRoles()
     dropped = dict(found.dropped)
-    for col in found.categorical + found.high_cardinality + found.dates + found.text:
+    for col in found.categorical + found.high_cardinality + found.dates + found.text + found.images:
         dropped[col] = "not known ahead (forecasting)"
+    test_share = float(hp.get("test_split", 0.2) or 0.2)
 
-    series = prepare_series(df, date_col, target, found.numeric)
-    spec = make_forecast_spec(series, date_col, target, horizon, found.numeric)
-    X = forecast_frame(spec, series[date_col])
-    y = series[target]
-    keep = (np.arange(len(series)) >= spec.warmup) & y.notna().to_numpy()
-    X, y = X[keep].reset_index(drop=True), y[keep].reset_index(drop=True)
-
-    test_share = float((model_record.hyperparameters or {}).get("test_split", 0.2) or 0.2)
-    n_test = max(horizon, int(round(test_share * len(X))))
-    n_train = len(X) - n_test
+    if series_col or known:
+        panel = prepare_panel(df, date_col, target, series_col, found.numeric, known)
+        spec = make_panel_spec(panel, date_col, target, horizon, series_col, found.numeric, known)
+        X, y = training_rows(spec)
+        n_train = split_at_common_date(spec, X, test_share)
+        history_rows = len(spec.history)
+        roles = ColumnRoles(numeric=list(spec.known) + spec.lag_columns,
+                            categorical=[series_col] if series_col else [], dates=[date_col], dropped=dropped)
+    else:
+        series = prepare_series(df, date_col, target, found.numeric)
+        spec = make_forecast_spec(series, date_col, target, horizon, found.numeric)
+        X = forecast_frame(spec, series[date_col])
+        y = series[target]
+        keep = (np.arange(len(series)) >= spec.warmup) & y.notna().to_numpy()
+        X, y = X[keep].reset_index(drop=True), y[keep].reset_index(drop=True)
+        n_test = max(horizon, int(round(test_share * len(X))))
+        n_train = len(X) - n_test
+        history_rows = len(series)
+        roles = ColumnRoles(numeric=spec.lag_columns, dates=[date_col], dropped=dropped)
     if n_train < 20:
         raise ForecastError(
-            f"Not enough history to forecast {horizon} steps ahead: {len(series)} rows leave {max(n_train, 0)} "
-            f"for training after {spec.warmup} warm-up rows and {n_test} test rows (need at least 20). "
+            f"Not enough history to forecast {horizon} steps ahead: {history_rows} rows leave {max(n_train, 0)} "
+            f"for training after {spec.warmup} warm-up rows and the test period (need at least 20). "
             "Use a shorter horizon or more data."
         )
-    roles = ColumnRoles(numeric=spec.lag_columns, dates=[date_col], dropped=dropped)
-    naive = X[f"{target}_lag_{horizon}"].iloc[n_train:].to_numpy()
-    return (spec, X, y, roles, X.iloc[:n_train], X.iloc[n_train:], y.iloc[:n_train], y.iloc[n_train:], naive)
+
+    naive_col = f"{target}_lag_{horizon}"
+    baseline = {"test": X[naive_col].iloc[n_train:].to_numpy()}
+    seasonal_col = seasonal_naive_column(spec)
+    if seasonal_col and seasonal_col != naive_col:
+        y_tr = y.iloc[:n_train].to_numpy(dtype=float)
+
+        def train_mae(col):
+            pred = X[col].iloc[:n_train].to_numpy(dtype=float)
+            ok = np.isfinite(pred)
+            return float(np.mean(np.abs(y_tr[ok] - pred[ok]))) if ok.any() else np.inf
+
+        if train_mae(seasonal_col) < train_mae(naive_col):
+            baseline = {"test": X[seasonal_col].iloc[n_train:].to_numpy(),
+                        "season_lag": int(seasonal_col.rsplit("_", 1)[1])}
+    return (spec, X, y, roles, X.iloc[:n_train], X.iloc[n_train:], y.iloc[:n_train], y.iloc[n_train:], baseline)
 
 
 def _forecast_plot(pipeline, spec, X_train, y_train, X_test, y_test, y_pred, conformal) -> dict:
@@ -534,13 +729,35 @@ def _forecast_plot(pipeline, spec, X_train, y_train, X_test, y_test, y_pred, con
     def iso(values) -> list[str]:
         return [pd.Timestamp(v).isoformat() for v in values]
 
+    shown = None
+    if getattr(spec, "series_column", None) is not None or getattr(spec, "known", None):
+        # A panel: plot its longest series (the others are in the same table); the future
+        # needs the known-ahead values, so it is drawn only without them.
+        from app.services.forecast_panel import panel_frame
+
+        shown = max(spec.specs, key=lambda k: len(spec.specs[k].history))
+        if spec.series_column:
+            tr = (X_train[spec.series_column] == shown).to_numpy()
+            te = (X_test[spec.series_column] == shown).to_numpy()
+            X_train, y_train = X_train[tr], y_train[tr]
+            X_test, y_test, y_pred = X_test[te], y_test[te], np.asarray(y_pred)[te]
+        future_dates = spec.specs[shown].future_dates()
+        if spec.known:
+            future_dates, future = future_dates[:0], []
+        else:
+            rows = pd.DataFrame({spec.date_column: future_dates})
+            if spec.series_column:
+                rows[spec.series_column] = shown
+            future = [float(v) for v in pipeline.predict(panel_frame(spec, rows))]
+    else:
+        future_dates = spec.future_dates()
+        future = [float(v) for v in pipeline.predict(forecast_frame(spec, future_dates))]
     keep = min(len(y_train), max(len(y_test), 3 * spec.horizon, 60))  # enough history for context
-    future_dates = spec.future_dates()
-    future = [float(v) for v in pipeline.predict(forecast_frame(spec, future_dates))]
     ranges = [interval_for(conformal, v) for v in future]
     return {
         "date_column": spec.date_column,
         "horizon": spec.horizon,
+        "series": shown,
         "history": {"dates": iso(X_train[spec.date_column].iloc[-keep:] if keep else []),
                     "actual": [float(v) for v in (y_train.iloc[-keep:] if keep else [])]},
         "test": {"dates": iso(X_test[spec.date_column]), "actual": [float(v) for v in y_test],
@@ -553,9 +770,14 @@ def _forecast_plot(pipeline, spec, X_train, y_train, X_test, y_test, y_pred, con
 
 def _build_preprocessor(numeric_cols: list[str], categorical_cols: list[str], date_cols: list[str] | None = None,
                         text_cols: list[str] | None = None, high_cardinality_cols: list[str] | None = None,
-                        target_type: str = "continuous"):
+                        target_type: str = "continuous", missing_indicator: bool = True,
+                        image_cols: list[str] | None = None, text_topics: int = 0,
+                        image_encoder: str = "handmade", text_encoder: str = "tfidf", encoder_epochs: int = 0):
     """ColumnTransformer: numbers (median-imputed), categories (one-hot), dates (calendar parts),
-    many-valued categories (target-encoded) and free text (TF-IDF word weights).
+    many-valued categories (target-encoded), free text (TF-IDF word weights or, with
+    ``text_encoder="distilbert"``, a DistilBERT transformer per column) and images (hand-made
+    features or, with ``image_encoder="resnet18"``, a ResNet-18 convolutional network per column;
+    ``encoder_epochs`` > 0 fine-tunes the network's last block on the target first).
 
     Outliers are left alone: clipping to the IQR erased any sparse column
     (e.g. a 0/1 flag that is 1 in under a quarter of rows), and the model
@@ -576,7 +798,9 @@ def _build_preprocessor(numeric_cols: list[str], categorical_cols: list[str], da
     transformers = []
 
     if numeric_cols:
-        numeric_pipe = Pipeline([("imputer", SimpleImputer(strategy="median"))])
+        # A 0/1 "was missing" column for every numeric column with blanks in
+        # training: that a value is missing often says something itself.
+        numeric_pipe = Pipeline([("imputer", SimpleImputer(strategy="median", add_indicator=missing_indicator))])
         transformers.append(("numeric", numeric_pipe, numeric_cols))
 
     if categorical_cols:
@@ -595,8 +819,17 @@ def _build_preprocessor(numeric_cols: list[str], categorical_cols: list[str], da
     if date_cols:
         transformers.append(("date", DateFeatures(), date_cols))
 
-    if text_cols:
-        transformers.append(("text", TextFeatures(), text_cols))
+    if text_cols and text_encoder == "distilbert":
+        for i, col in enumerate(text_cols):
+            transformers.append((f"text_bert_{i}", TransformerTextFeatures(epochs=int(encoder_epochs or 0)), [col]))
+    elif text_cols:
+        transformers.append(("text", TextFeatures(topics=int(text_topics or 0)), text_cols))
+
+    if image_cols and image_encoder == "resnet18":
+        for i, col in enumerate(image_cols):
+            transformers.append((f"image_cnn_{i}", CnnImageFeatures(epochs=int(encoder_epochs or 0)), [col]))
+    elif image_cols:
+        transformers.append(("image", ImageFeatures(), image_cols))
 
     return ColumnTransformer(
         transformers=transformers,
@@ -661,74 +894,28 @@ def _compute_class_distribution(y) -> dict:
 
 
 def _build_model(algorithm: str, params: dict, task: ModelTask, use_balanced: bool = False):
-    """Build estimator with class_weight support for imbalanced data."""
-    from lightgbm import LGBMClassifier, LGBMRegressor
-    from sklearn.ensemble import (
-        GradientBoostingClassifier,
-        GradientBoostingRegressor,
-        RandomForestClassifier,
-        RandomForestRegressor,
-    )
-    from sklearn.linear_model import LinearRegression, LogisticRegression
-    from xgboost import XGBClassifier, XGBRegressor
+    """The estimator for ``algorithm`` (see ``app.services.estimators``); unknown settings are ignored with a warning."""
+    from app.services import estimators
 
-    classifiers = {
-        "random_forest": RandomForestClassifier,
-        "gradient_boosting": GradientBoostingClassifier,
-        "xgboost": XGBClassifier,
-        "lightgbm": LGBMClassifier,
-        "logistic_regression": LogisticRegression,
-    }
-    regressors = {
-        "random_forest": RandomForestRegressor,
-        "gradient_boosting": GradientBoostingRegressor,
-        "xgboost": XGBRegressor,
-        "lightgbm": LGBMRegressor,
-        "linear_regression": LinearRegression,
-    }
-
-    mapping = classifiers if task == ModelTask.CLASSIFICATION else regressors
-    if algorithm not in mapping:
-        raise ValueError(f"Unknown algorithm '{algorithm}' for task {task.value}")
-
-    # ``hyperparameters`` also carries training settings (time budget, test
-    # split, column roles ...): pass on only what this estimator accepts.
-    accepted = set(mapping[algorithm]().get_params())
-    clean_params = {k: v for k, v in (params or {}).items() if k in accepted}
-    ignored = sorted(set(params or {}) - accepted - {
-        "time_budget", "use_automl", "test_split", "cross_validation_folds", "column_roles",
-        "class_balance", "forecast", "tune", "tuning_trials", "tuning", "automl_max_iter",
-    })
+    task_value = task.value if hasattr(task, "value") else task
+    ignored = estimators.ignored_settings(algorithm, params, task_value)
     if ignored:
         logger.warning(f"Ignoring settings not used by {algorithm}: {ignored}")
-
-    # Imbalanced classes: estimators with class_weight use it; the others
-    # (gradient boosting, XGBoost) get balanced sample weights at fit time.
-    if use_balanced and task == ModelTask.CLASSIFICATION and algorithm in (
-        "random_forest", "logistic_regression", "lightgbm",
-    ):
-        clean_params.setdefault("class_weight", "balanced")
-
-    estimator = mapping[algorithm](**clean_params)
-    if "random_state" in estimator.get_params() and "random_state" not in clean_params:
-        estimator.set_params(random_state=RANDOM_STATE)
-    if algorithm == "logistic_regression" and "max_iter" not in clean_params:
-        estimator.set_params(max_iter=2000)
-
-    # For XGBoost/LightGBM, set eval_metric to suppress warnings
-    if algorithm == "xgboost":
-        if task == ModelTask.CLASSIFICATION:
-            estimator.set_params(eval_metric="logloss")
-        else:
-            estimator.set_params(eval_metric="rmse")
-    elif algorithm == "lightgbm":
-        estimator.set_params(verbosity=-1)
-
-    return estimator
+    return estimators.build(algorithm, params, task_value, balanced=use_balanced)
 
 
 def _supports_class_weight(estimator) -> bool:
     return "class_weight" in estimator.get_params()
+
+
+def _balance_fit_params(estimator, y_train) -> dict:
+    """Balanced sample weights for an estimator that doesn't weight classes itself (none if it can't take them)."""
+    from app.services import estimators
+    from sklearn.utils.class_weight import compute_sample_weight
+
+    if estimators.balanced_by_class_weight(estimator) or not estimators.sample_weight_ok(estimator):
+        return {}
+    return {"model__sample_weight": compute_sample_weight("balanced", y_train)}
 
 
 def _run_automl(Xt_train: np.ndarray, y_train: np.ndarray, model_record: Model, time_budget: int,
@@ -744,7 +931,7 @@ def _run_automl(Xt_train: np.ndarray, y_train: np.ndarray, model_record: Model, 
     """
     from sklearn.base import clone
 
-    import mlflow.sklearn
+    from app.services.tracking import tracker as mlflow
 
     is_classification = model_record.task == ModelTask.CLASSIFICATION
     mlflow.sklearn.autolog(disable=True)
@@ -846,8 +1033,18 @@ def _compute_shap_summary(loaded, X_eval: pd.DataFrame) -> dict | None:
 
     from app.services import inference
 
+    import time
+
     try:
-        sample = X_eval.head(100)
+        # Model-agnostic (permutation) explanations of SVMs, neighbours, networks
+        # and ensembles cost far more per row than tree or linear ones: time five
+        # rows, then take as many as fit in about half a minute (5 to 100).
+        started = time.monotonic()
+        inference.explain(loaded, inference.prepare_input(loaded, X_eval.head(5), require_all=False),
+                          per_row_predicted_class=True)
+        per_row = (time.monotonic() - started) / max(min(5, len(X_eval)), 1)
+        n_rows = int(min(100, max(5, 30.0 / max(per_row, 1e-6))))
+        sample = X_eval.head(n_rows)
         X = inference.prepare_input(loaded, sample, require_all=False)
         explanation = inference.explain(loaded, X, per_row_predicted_class=True)
         global_shap = dict(sorted(explanation.mean_abs().items(), key=lambda kv: kv[1], reverse=True))
@@ -863,6 +1060,7 @@ def _compute_shap_summary(loaded, X_eval: pd.DataFrame) -> dict | None:
             "samples": samples,
             "explained_class": explanation.explained_class,
             "output_space": explanation.output_space,
+            "rows_explained": len(sample),
         }
     except Exception:
         logging.getLogger(__name__).warning("SHAP summary failed", exc_info=True)

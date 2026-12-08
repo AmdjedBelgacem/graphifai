@@ -1,4 +1,20 @@
-"""Unsupervised views of a dataset: segments (k-means) and unusual rows (isolation forest).
+"""Unsupervised views of a dataset: segments and unusual rows (isolation forest).
+
+Segments can be found five ways (``METHODS``):
+
+* ``kmeans`` (default): round groups of similar size; the count is picked by silhouette.
+* ``gmm``: a Gaussian mixture; groups may be elongated or of different spread, every row gets
+  a membership probability; the count is picked by BIC (lowest).
+* ``hierarchical``: Ward agglomerative clustering (fitted on at most ``HIER_ROWS`` rows, the
+  others joined to the nearest group centre); the count is picked by silhouette.
+* ``density``: HDBSCAN; finds the count itself and leaves rows that belong to no dense
+  group as noise (segment 0). Rows outside the fitted sample are given the majority label
+  of their 5 nearest fitted rows.
+* ``dbscan``: classic DBSCAN. ``min_samples`` = the smallest segment size (1% / 5 rows);
+  ``eps`` is read off the knee of the sorted distances to the ``min_samples``-th neighbour
+  (the usual k-distance plot), so nothing has to be typed in. Rows farther than ``eps``
+  from every core row are noise (segment 0). New rows follow DBSCAN's own rule: the
+  segment of the nearest core row within ``eps``, otherwise noise.
 
 Both work on the same feature space: the columns training would use as
 numbers or categories (identifiers, constant, empty, free-text, date and
@@ -10,8 +26,10 @@ distances. (Ranking onto a normal shape was tried and split count columns
 at their tied zeros.) For unusual rows they are only centred on the median
 and divided by the IQR, so extremes stay extreme.
 
-These are analyses of the uploaded file, not saved models: there is no
-scoring of new files.
+``fit_segments`` / ``fit_anomalies`` also return a ``SegmentModel`` / ``AnomalyModel`` that
+scores new rows like the fitted ones (same column preparation, transform, segment numbers and
+cut-off; exactly for every method but ``density``, whose new rows take the majority segment of
+their 5 nearest fitted rows); app/api/v1/analysis_models.py saves them for scoring new files.
 """
 from __future__ import annotations
 
@@ -36,6 +54,10 @@ MIN_SEGMENT_ROWS = 5
 SILHOUETTE_TIE = 0.02
 TOP_ANOMALIES = 50
 SHOWN_VALUES = 12
+METHODS = ("kmeans", "gmm", "hierarchical", "density", "dbscan")
+DENSITY_METHODS = ("density", "dbscan")
+HIER_ROWS = 5_000
+NEIGHBOURS = 5
 
 
 class SegmentError(ValueError):
@@ -54,6 +76,19 @@ class _Clip(BaseEstimator, TransformerMixin):
         return np.clip(np.asarray(X, dtype=float), self.low_, self.high_)
 
 
+def _frame(df: pd.DataFrame, numeric: list[str], categorical: list[str]) -> pd.DataFrame:
+    """The columns used, numbers as floats and categories as text (fit and scoring alike)."""
+    missing = [c for c in numeric + categorical if c not in df.columns]
+    if missing:
+        raise SegmentError("Missing columns: " + ", ".join(map(str, missing)))
+    X = df[numeric + categorical].copy()
+    for c in numeric:
+        X[c] = pd.to_numeric(X[c], errors="coerce").replace([np.inf, -np.inf], np.nan).astype(float)
+    for c in categorical:
+        X[c] = X[c].astype(object).map(_as_text)
+    return X
+
+
 def _space(df: pd.DataFrame, numbers: str = "shape"):
     """``numbers``: "shape" (segments: clip + Yeo-Johnson, no column dominates) or
     "robust" (anomalies: median/IQR scaling, extremes stay extreme)."""
@@ -69,11 +104,7 @@ def _space(df: pd.DataFrame, numbers: str = "shape"):
     if not numeric and not categorical:
         raise SegmentError("No numeric or category columns to work with: "
                            + ", ".join(f"{c} ({r})" for c, r in left_out.items()))
-    X = df[numeric + categorical].copy()
-    for c in numeric:
-        X[c] = pd.to_numeric(X[c], errors="coerce").replace([np.inf, -np.inf], np.nan).astype(float)
-    for c in categorical:
-        X[c] = X[c].astype(object).map(_as_text)
+    X = _frame(df, numeric, categorical)
 
     from sklearn.compose import ColumnTransformer
     from sklearn.impute import SimpleImputer
@@ -96,6 +127,82 @@ def _space(df: pd.DataFrame, numbers: str = "shape"):
     return X, ColumnTransformer(parts, sparse_threshold=0.0), numeric, categorical, left_out
 
 
+class SegmentModel:
+    """A fitted segmentation that numbers new rows like the fitted ones (0 = noise, density only)."""
+
+    def __init__(self, transformer, numeric, categorical, method, assigner, rename, k, columns_left_out):
+        self.transformer, self.numeric, self.categorical = transformer, numeric, categorical
+        self.method, self.assigner, self.rename, self.k = method, assigner, rename, k
+        self.left_out = columns_left_out
+
+    @property
+    def columns(self) -> list[str]:
+        return self.numeric + self.categorical
+
+    def _raw(self, Z: np.ndarray) -> np.ndarray:
+        if self.method == "hierarchical":
+            d = ((Z[:, None, :] - self.assigner[None, :, :]) ** 2).sum(-1)
+            return d.argmin(1)
+        return np.asarray(self.assigner.predict(Z))
+
+    def predict(self, df: pd.DataFrame) -> np.ndarray:
+        Z = self.transformer.transform(_frame(df, self.numeric, self.categorical))
+        raw = self._raw(Z)
+        return np.array([self.rename.get(int(r), 0) for r in raw], dtype=int)
+
+    def membership(self, df: pd.DataFrame) -> np.ndarray | None:
+        """Gaussian mixture only: the probability of the row's own segment."""
+        if self.method != "gmm":
+            return None
+        Z = self.transformer.transform(_frame(df, self.numeric, self.categorical))
+        return self.assigner.predict_proba(Z).max(1)
+
+
+class CoreAssigner:
+    """DBSCAN's rule for new rows: the label of the nearest core row if it is within ``eps``, else -1."""
+
+    def __init__(self, cores: np.ndarray, labels: np.ndarray, eps: float):
+        from sklearn.neighbors import NearestNeighbors
+
+        self.labels, self.eps = labels, float(eps)
+        self.nn = NearestNeighbors(n_neighbors=1).fit(cores)
+
+    def predict(self, Z: np.ndarray) -> np.ndarray:
+        dist, idx = self.nn.kneighbors(Z)
+        return np.where(dist[:, 0] <= self.eps, self.labels[idx[:, 0]], -1)
+
+
+def knee_eps(Z: np.ndarray, min_samples: int) -> float:
+    """``eps`` at the knee of the sorted k-distance curve (farthest point from the chord)."""
+    from sklearn.neighbors import NearestNeighbors
+
+    k = min(min_samples, len(Z) - 1)
+    d = np.sort(NearestNeighbors(n_neighbors=k + 1).fit(Z).kneighbors(Z)[0][:, k])
+    x = np.linspace(0.0, 1.0, len(d))
+    span = d[-1] - d[0]
+    if span <= 0:
+        return float(d[0]) or 1e-6
+    y = (d - d[0]) / span
+    return float(d[int(np.argmax(x - y))]) or 1e-6
+
+
+class AnomalyModel:
+    """A fitted isolation forest with its cut-off: scores new rows like the fitted ones."""
+
+    def __init__(self, transformer, numeric, categorical, forest, threshold, rule):
+        self.transformer, self.numeric, self.categorical = transformer, numeric, categorical
+        self.forest, self.threshold, self.rule = forest, threshold, rule
+
+    @property
+    def columns(self) -> list[str]:
+        return self.numeric + self.categorical
+
+    def score(self, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        Z = self.transformer.transform(_frame(df, self.numeric, self.categorical))
+        scores = -self.forest.score_samples(Z)
+        return scores, scores > self.threshold
+
+
 def _fit_rows(n: int) -> np.ndarray:
     idx = np.arange(n)
     if n > MAX_FIT_ROWS:
@@ -111,15 +218,40 @@ def _check(df: pd.DataFrame):
 # ── Segments ────────────────────────────────────────────────────────────
 
 
-def find_segments(df: pd.DataFrame, k: int | None = None) -> tuple[dict, np.ndarray]:
-    """Group similar rows. ``k`` None picks the count with the best silhouette (2..10).
+def find_segments(df: pd.DataFrame, k: int | None = None, method: str = "kmeans") -> tuple[dict, np.ndarray]:
+    """Group similar rows; returns the report and the segment number (1 = largest, 0 = noise) of every row."""
+    report, labels, _ = fit_segments(df, k, method)
+    return report, labels
 
-    Returns the report and the segment number (1 = largest) of every row.
-    """
-    from sklearn.cluster import KMeans
+
+def _choose(candidates: list[dict], n_fit: int, key: str = "silhouette", lower_is_better: bool = False) -> dict:
+    """Skip splits with a group under 1% of rows (and under 5 rows), then the best ``key``;
+    for silhouette, the fewest groups within 0.02 of the best."""
+    min_size = max(MIN_SEGMENT_ROWS, int(np.ceil(MIN_SEGMENT_SHARE * n_fit)))
+    scored = [c for c in candidates if c.get(key) is not None and c["smallest"] >= min_size]
+    if not scored:
+        scored = [c for c in candidates if c.get(key) is not None]
+    if not scored:
+        raise SegmentError("The rows are too alike to split into groups.")
+    if lower_is_better:
+        return min(scored, key=lambda c: c[key])
+    top = max(c[key] for c in scored)
+    return min((c for c in scored if c[key] >= top - SILHOUETTE_TIE), key=lambda c: c["k"])
+
+
+def fit_segments(df: pd.DataFrame, k: int | None = None, method: str = "kmeans") -> tuple[dict, np.ndarray, SegmentModel]:
+    """Group similar rows with ``method`` (see ``METHODS``). ``k`` None picks the count
+    (silhouette, or BIC for ``gmm``; ``density`` always finds its own)."""
+    from sklearn.cluster import DBSCAN, HDBSCAN, AgglomerativeClustering, KMeans
     from sklearn.decomposition import PCA
     from sklearn.metrics import silhouette_score
+    from sklearn.mixture import GaussianMixture
+    from sklearn.neighbors import KNeighborsClassifier
 
+    if method not in METHODS:
+        raise SegmentError(f"Unknown method '{method}'. Use one of: {', '.join(METHODS)}.")
+    if method in DENSITY_METHODS and k is not None:
+        raise SegmentError("Density-based segments find the number of groups themselves; leave k empty.")
     _check(df)
     X, transformer, numeric, categorical, left_out = _space(df)
     fit_idx = _fit_rows(len(X))
@@ -127,61 +259,111 @@ def find_segments(df: pd.DataFrame, k: int | None = None) -> tuple[dict, np.ndar
     rng = np.random.default_rng(RANDOM_STATE)
     sil_idx = rng.choice(len(Z_fit), min(SILHOUETTE_ROWS, len(Z_fit)), replace=False)
 
+    def silhouette(labels_fit: np.ndarray) -> float | None:
+        lab = labels_fit[sil_idx]
+        keep = lab >= 0
+        if len(set(lab[keep])) < 2:
+            return None
+        return float(silhouette_score(Z_fit[sil_idx][keep], lab[keep]))
+
     max_k = min(MAX_K, len(Z_fit) - 1)
-    candidates = []
-    fitted = {}
-    for kk in range(2, max_k + 1):
-        km = KMeans(n_clusters=kk, n_init=10, random_state=RANDOM_STATE).fit(Z_fit)
-        labels = km.labels_[sil_idx]
-        sil = float(silhouette_score(Z_fit[sil_idx], labels)) if len(set(labels)) > 1 else None
-        smallest = int(np.bincount(km.labels_, minlength=kk).min())
-        candidates.append({"k": kk, "silhouette": sil, "inertia": float(km.inertia_), "smallest": smallest})
-        fitted[kk] = km
-    # A "group" of a handful of outliers is not a segment: when picking, skip
-    # splits whose smallest group is under 1% of rows (and under 5 rows), and
-    # take the fewest groups whose silhouette is within 0.02 of the best.
-    min_size = max(MIN_SEGMENT_ROWS, int(np.ceil(MIN_SEGMENT_SHARE * len(Z_fit))))
-    scored = [c for c in candidates if c["silhouette"] is not None and c["smallest"] >= min_size]
-    if not scored:
-        scored = [c for c in candidates if c["silhouette"] is not None]
-    if not scored:
-        raise SegmentError("The rows are too alike to split into groups.")
-    top = max(c["silhouette"] for c in scored)
-    best = min((c for c in scored if c["silhouette"] >= top - SILHOUETTE_TIE), key=lambda c: c["k"])
-    if k is not None:
-        k = int(k)
-        if k not in fitted:
-            km = KMeans(n_clusters=k, n_init=10, random_state=RANDOM_STATE).fit(Z_fit)
-            fitted[k] = km
-        chosen = k
+    candidates: list[dict] = []
+    fitted: dict = {}
+    sub = None  # rows the hierarchical / density fit used (indices into Z_fit)
+
+    if method == "kmeans":
+        def fit_k(kk):
+            km = KMeans(n_clusters=kk, n_init=10, random_state=RANDOM_STATE).fit(Z_fit)
+            return km, km.labels_, {"inertia": float(km.inertia_)}
+    elif method == "gmm":
+        def fit_k(kk):
+            gm = GaussianMixture(n_components=kk, covariance_type="full", reg_covar=1e-3, n_init=3,
+                                 random_state=RANDOM_STATE).fit(Z_fit)
+            return gm, gm.predict(Z_fit), {"bic": float(gm.bic(Z_fit))}
+    elif method == "hierarchical":
+        sub = np.sort(rng.choice(len(Z_fit), min(HIER_ROWS, len(Z_fit)), replace=False))
+
+        def fit_k(kk):
+            lab_sub = AgglomerativeClustering(n_clusters=kk, linkage="ward").fit_predict(Z_fit[sub])
+            centres = np.vstack([Z_fit[sub][lab_sub == j].mean(0) for j in range(kk)])
+            lab = ((Z_fit[:, None, :] - centres[None, :, :]) ** 2).sum(-1).argmin(1)
+            return centres, lab, {}
+
+    if method not in DENSITY_METHODS:
+        for kk in range(2, max_k + 1):
+            est, lab, extra = fit_k(kk)
+            candidates.append({"k": kk, "silhouette": silhouette(lab),
+                               "smallest": int(np.bincount(lab, minlength=kk).min()), **extra})
+            fitted[kk] = (est, lab)
+        if k is not None:
+            k = int(k)
+            if k not in fitted:
+                fitted[k] = fit_k(k)[:2]
+            chosen = k
+        else:
+            chosen = _choose(candidates, len(Z_fit), *(("bic", True) if method == "gmm" else ("silhouette", False)))["k"]
+        assigner, fit_labels_raw = fitted[chosen]
+        n_groups = chosen
     else:
-        chosen = best["k"]
-    km = fitted[chosen]
+        sub = np.sort(rng.choice(len(Z_fit), min(HIER_ROWS, len(Z_fit)), replace=False))
+        min_size = max(MIN_SEGMENT_ROWS, int(np.ceil(MIN_SEGMENT_SHARE * len(sub))))
+        density_params: dict = {}
+        if method == "dbscan":
+            eps = knee_eps(Z_fit[sub], min_size)
+            db = DBSCAN(eps=eps, min_samples=min_size).fit(Z_fit[sub])
+            lab_sub = db.labels_
+            density_params = {"eps": round(eps, 4), "min_samples": min_size}
+        else:
+            lab_sub = HDBSCAN(min_cluster_size=min_size, copy=True).fit_predict(Z_fit[sub])
+        found = sorted(set(lab_sub) - {-1}, key=lambda j: -(lab_sub == j).sum())
+        if not found:
+            raise SegmentError("No dense groups found: the rows spread out evenly. Try k-means instead.")
+        kept = found[:MAX_K]  # one colour per segment: smaller groups join the noise
+        lab_sub = np.where(np.isin(lab_sub, kept), lab_sub, -1)
+        remap = {old: new for new, old in enumerate(kept)}
+        lab_sub = np.array([remap.get(int(v), -1) for v in lab_sub])
+        if method == "dbscan":
+            core = np.zeros(len(sub), dtype=bool)
+            core[db.core_sample_indices_] = True
+            core &= lab_sub >= 0
+            assigner = CoreAssigner(Z_fit[sub][core], lab_sub[core], eps)
+        else:
+            assigner = KNeighborsClassifier(n_neighbors=min(NEIGHBOURS, len(sub))).fit(Z_fit[sub], lab_sub)
+        fit_labels_raw = assigner.predict(Z_fit)
+        fit_labels_raw[sub] = lab_sub
+        n_groups = len(kept)
+        candidates.append({"k": n_groups, "silhouette": silhouette(fit_labels_raw),
+                           "smallest": int(min((lab_sub == j).sum() for j in range(n_groups))),
+                           "found": len(found), **density_params})
+        chosen = n_groups
 
-    raw = km.predict(transformer.transform(X))
-    sizes = np.bincount(raw, minlength=chosen)
-    order = np.argsort(-sizes, kind="stable")  # segment 1 is the largest
-    rename = np.empty(chosen, dtype=int)
-    rename[order] = np.arange(1, chosen + 1)
-    labels = rename[raw]
-    sil_chosen = next((c["silhouette"] for c in candidates if c["k"] == chosen), None)
-    if sil_chosen is None:
-        lab = rename[km.labels_][sil_idx]
-        sil_chosen = float(silhouette_score(Z_fit[sil_idx], lab)) if len(set(lab)) > 1 else None
+    # Number the groups 1..k by size over all rows (largest first); noise stays 0.
+    model = SegmentModel(transformer, numeric, categorical, method, assigner, {}, n_groups, left_out)
+    raw_all = model._raw(transformer.transform(X))
+    if method in DENSITY_METHODS:
+        raw_all[fit_idx] = fit_labels_raw
+    sizes = np.array([(raw_all == j).sum() for j in range(n_groups)])
+    order = np.argsort(-sizes, kind="stable")
+    model.rename = {int(old): int(new) for new, old in enumerate(order, start=1)}
+    labels = np.array([model.rename.get(int(r), 0) for r in raw_all], dtype=int)
+    fit_labels = labels[fit_idx]
+    sil_chosen = silhouette(np.where(fit_labels > 0, fit_labels, -1))
 
-    segments = [_describe_segment(X, labels == s, s, numeric, categorical) for s in range(1, chosen + 1)]
+    segments = [_describe_segment(X, labels == s, s, numeric, categorical) for s in range(1, n_groups + 1)]
 
     pca = PCA(n_components=2, random_state=RANDOM_STATE)
     P = pca.fit_transform(Z_fit) if Z_fit.shape[1] >= 2 else np.column_stack([Z_fit[:, 0], np.zeros(len(Z_fit))])
     pts = rng.choice(len(Z_fit), min(SCATTER_POINTS, len(Z_fit)), replace=False)
-    fit_labels = labels[fit_idx]
     scatter = [{"x": float(P[i, 0]), "y": float(P[i, 1]), "segment": int(fit_labels[i])} for i in pts]
 
     sil = sil_chosen if sil_chosen is not None else 0.0
     structure = "clear" if sil >= CLEAR_SILHOUETTE else "weak" if sil >= WEAK_SILHOUETTE else "none"
+    noise = int((labels == 0).sum())
     report = {
+        "method": method,
         "k": chosen,
-        "picked": "silhouette" if k is None else "requested",
+        "picked": ("density" if method in DENSITY_METHODS else "requested" if k is not None
+                   else "bic" if method == "gmm" else "silhouette"),
         "silhouette": sil_chosen,
         "structure": structure,
         "clear": structure == "clear",
@@ -194,15 +376,20 @@ def find_segments(df: pd.DataFrame, k: int | None = None) -> tuple[dict, np.ndar
         }[structure],
         "candidates": candidates,
         "segments": segments,
+        "noise": {"rows": noise, "pct": round(noise / len(labels) * 100, 2)} if method in DENSITY_METHODS else None,
+        "membership": (float(np.mean(model.membership(df))) if method == "gmm" else None),
         "scatter": scatter,
         "explained_variance": [float(v) for v in getattr(pca, "explained_variance_ratio_", [])[:2]],
         "columns_used": numeric + categorical,
         "left_out": left_out,
         "rows_total": int(len(df)),
-        "rows_fitted": int(len(fit_idx)),
-        "sampled": bool(len(fit_idx) < len(df)),
+        "rows_fitted": int(len(fit_idx) if sub is None else len(sub)),
+        "sampled": bool((len(fit_idx) if sub is None else len(sub)) < len(df)),
     }
-    return clean_json(report), labels
+    if method in DENSITY_METHODS and candidates[0]["found"] > n_groups:
+        report["message"] = ((report["message"] or "") + f" {candidates[0]['found']} dense groups were found; "
+                             f"the {n_groups} largest are shown, the rest counted as noise.").strip()
+    return clean_json(report), labels, model
 
 
 def _describe_segment(X: pd.DataFrame, mask: np.ndarray, number: int, numeric: list[str], categorical: list[str]) -> dict:
@@ -240,10 +427,15 @@ def _describe_segment(X: pd.DataFrame, mask: np.ndarray, number: int, numeric: l
 
 
 def find_anomalies(df: pd.DataFrame, share: float | None = None) -> tuple[dict, np.ndarray, np.ndarray]:
+    report, scores, flagged, _ = fit_anomalies(df, share)
+    return report, scores, flagged
+
+
+def fit_anomalies(df: pd.DataFrame, share: float | None = None) -> tuple[dict, np.ndarray, np.ndarray, AnomalyModel]:
     """Score how unusual each row is (isolation forest; higher = more unusual).
 
     ``share`` (0.001..0.2) flags that fraction of rows; None lets the forest's
-    own cut-off decide. Returns the report, every row's score and its flag.
+    own cut-off decide. Returns the report, every row's score, its flag and the model.
     """
     from sklearn.ensemble import IsolationForest
 
@@ -324,4 +516,5 @@ def find_anomalies(df: pd.DataFrame, share: float | None = None) -> tuple[dict, 
         "rows_fitted": int(len(fit_idx)),
         "sampled": bool(len(fit_idx) < len(df)),
     }
-    return clean_json(report), scores, flagged
+    model = AnomalyModel(transformer, numeric, categorical, forest, threshold, rule)
+    return clean_json(report), scores, flagged, model

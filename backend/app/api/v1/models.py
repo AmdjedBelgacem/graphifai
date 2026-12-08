@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.services.jobs import enqueue
 from app.api.deps import RBACRequire, get_current_user, pagination_params, resolve_workspace
 from app.db.session import get_db as get_db_session
 from app.models.dataset import Dataset, JobStatus
@@ -44,7 +46,19 @@ def _load_dataframe_sample(content: bytes, file_format: str) -> pd.DataFrame:
     return pd.read_excel(bio)
 
 
-@router.post("/train", status_code=status.HTTP_201_CREATED, summary="Start model training", description="Configure and start a model training job. Supports Random Forest, XGBoost, LightGBM, Gradient Boosting, Logistic/Linear Regression, and Auto (FLAML with fallback). Training runs asynchronously via Celery.")
+@router.get("/algorithms", summary="Algorithms a model can be trained with")
+async def list_algorithms(user: User = Depends(get_current_user)) -> dict:
+    from app.services.estimators import ALGORITHMS
+    from app.services.tuning import can_tune
+
+    return {"data": [
+        {"key": a.key, "label": a.label, "tasks": list(a.tasks), "family": a.family, "note": a.note,
+         "tunable": can_tune(a.key)}
+        for a in ALGORITHMS.values()
+    ]}
+
+
+@router.post("/train", status_code=status.HTTP_201_CREATED, summary="Start model training", description="Configure and start a model training job with any algorithm from GET /models/algorithms, or AutoML (FLAML). Training runs asynchronously via Celery.")
 async def train_model(
     body: TrainConfig,
     workspace: Workspace = Depends(resolve_workspace),
@@ -108,9 +122,22 @@ async def train_model(
 
         if body.date_column == body.target_column:
             raise HTTPException(status_code=422, detail="The date column can't also be the target.")
+        special = {body.date_column, body.target_column}
+        if body.series_column in special or set(body.known_columns) & (special | {body.series_column}):
+            raise HTTPException(status_code=422, detail="The series and known-ahead columns must be other columns "
+                                                        "than the date and the target (and each other).")
         try:
-            series = prepare_series(df_sample, body.date_column, body.target_column)
-            spec = make_forecast_spec(series, body.date_column, body.target_column, body.forecast_horizon)
+            if body.series_column or body.known_columns:
+                from app.services.forecast_panel import make_panel_spec, prepare_panel
+
+                panel = prepare_panel(df_sample, body.date_column, body.target_column, body.series_column, [],
+                                      body.known_columns)
+                spec = make_panel_spec(panel, body.date_column, body.target_column, body.forecast_horizon,
+                                       body.series_column, [], body.known_columns)
+                series = min(panel.values(), key=len)  # the shortest series must leave enough rows
+            else:
+                series = prepare_series(df_sample, body.date_column, body.target_column)
+                spec = make_forecast_spec(series, body.date_column, body.target_column, body.forecast_horizon)
         except ForecastError as e:
             raise HTTPException(status_code=422, detail=str(e))
         usable = int(series[body.target_column].iloc[spec.warmup:].notna().sum())
@@ -155,12 +182,40 @@ async def train_model(
     hyperparameters = {
         **body.hyperparameters,
         "use_automl": use_automl,
-        "time_budget": body.time_budget,
+        "time_budget": settings.capped_train_budget(body.time_budget),
         "test_split": body.test_split,
         "cross_validation_folds": body.cross_validation_folds,
     }
     if body.tune and not use_automl:
         hyperparameters.update({"tune": True, "tuning_trials": body.tuning_trials})
+    if body.threshold is not None:
+        hyperparameters["threshold"] = body.threshold
+    if body.group_column:
+        if body.group_column not in df_sample.columns or body.group_column == body.target_column:
+            raise HTTPException(status_code=422, detail=f"Group column '{body.group_column}' is not a column "
+                                                        "of the dataset (other than the target).")
+        hyperparameters["group_column"] = body.group_column
+    if body.text_topics:
+        hyperparameters["text_topics"] = body.text_topics
+    if body.image_encoder != "handmade":
+        hyperparameters["image_encoder"] = body.image_encoder
+    if body.text_encoder != "tfidf":
+        hyperparameters["text_encoder"] = body.text_encoder
+    if body.encoder_epochs:
+        hyperparameters["encoder_epochs"] = body.encoder_epochs
+    if body.image_encoder != "handmade" or body.text_encoder != "tfidf":
+        from app.services.encoders import EncoderError, fingerprint
+
+        try:
+            for kind, used in (("image", body.image_encoder != "handmade"), ("text", body.text_encoder != "tfidf")):
+                if used:
+                    fingerprint(kind)
+        except EncoderError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    if body.date_column and body.series_column:
+        hyperparameters["series_column"] = body.series_column
+    if body.date_column and body.known_columns:
+        hyperparameters["known_columns"] = list(body.known_columns)
 
     model = Model(
         workspace_id=workspace.id,
@@ -184,7 +239,7 @@ async def train_model(
     await db.refresh(model)
 
     from app.tasks.training import train_model as train_model_task
-    train_model_task.delay(str(model.id))
+    await enqueue(train_model_task, str(model.id))
 
     return ModelResponse(
         id=model.id,

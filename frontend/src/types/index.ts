@@ -101,16 +101,16 @@ export interface Notification {
 
 export interface PipelineSchedule {
   id: string;
-  modelId: string;
+  model_id: string;
   name: string;
-  scheduleType: "training" | "prediction";
-  cronExpression: string;
+  schedule_type: "training" | "prediction" | "drift";
+  cron_expression: string;
   config: Record<string, unknown>;
-  isActive: boolean;
-  lastRunAt: string | null;
-  nextRunAt: string | null;
-  errorMessage: string | null;
-  createdAt: string;
+  is_active: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  error_message: string | null;
+  created_at: string;
 }
 
 export interface Prediction {

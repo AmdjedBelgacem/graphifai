@@ -24,6 +24,8 @@ class DatasetResponse(UUIDMixin, TimestampMixin):
     is_training: bool
     status: JobStatus
     uploader: UserResponse | None = None
+    parent_dataset_id: uuid.UUID | None = None
+    recipe: dict | None = None
 
 
 class DatasetDetailResponse(DatasetResponse):

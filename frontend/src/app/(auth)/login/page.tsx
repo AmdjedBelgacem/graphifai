@@ -9,10 +9,12 @@ import { apiClient } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/authStore";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Field, TextInput } from "@/components/workbench";
+import { FieldError, PasswordInput, Spinner, linkCls } from "@/components/auth/AuthPanel";
+import { AuthFooter, AuthHeading, authInputCls } from "@/components/auth/AuthShell";
 import { toast } from "sonner";
 import { useState } from "react";
-import { Eye, EyeOff, ArrowRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -55,113 +57,61 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <div className="w-full max-w-[360px] space-y-8">
-        {/* Logo */}
-        <div className="flex flex-col items-center space-y-2">
-          <div className="h-12 w-12 rounded-2xl bg-foreground flex items-center justify-center">
-            <span className="text-lg font-bold text-background">G</span>
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            Welcome back
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Sign in to your workspace
-          </p>
-        </div>
+    <>
+      <AuthHeading title="Sign in" description="Welcome back to your workspace." />
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <Field label="Email" htmlFor="email">
+          <TextInput
+            id="email"
+            type="email"
+            placeholder="name@company.com"
+            autoComplete="email"
+            className={authInputCls}
+            {...register("email")}
+          />
+          <FieldError>{errors.email?.message}</FieldError>
+        </Field>
 
-        {/* Form */}
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div className="space-y-2">
-            <label
-              htmlFor="email"
-              className="text-sm font-medium text-foreground"
-            >
-              Email
-            </label>
-            <Input
-              id="email"
-              type="email"
-              placeholder="name@company.com"
-              autoComplete="email"
-              {...register("email")}
-            />
-            {errors.email && (
-              <p className="text-xs text-destructive">{errors.email.message}</p>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="password"
-                className="text-sm font-medium text-foreground"
-              >
-                Password
-              </label>
-              <Link
-                href="/forgot-password"
-                className="text-xs text-muted-foreground hover:text-foreground transition-smooth"
-              >
+        <Field
+          label={
+            <span className="flex items-center justify-between">
+              Password
+              <Link href="/forgot-password" className={`text-subhead font-normal ${linkCls}`}>
                 Forgot password?
               </Link>
-            </div>
-            <div className="relative">
-              <Input
-                id="password"
-                type={showPassword ? "text" : "password"}
-                placeholder="Enter your password"
-                autoComplete="current-password"
-                {...register("password")}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-smooth"
-                tabIndex={-1}
-              >
-                {showPassword ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
-              </button>
-            </div>
-            {errors.password && (
-              <p className="text-xs text-destructive">
-                {errors.password.message}
-              </p>
-            )}
-          </div>
+            </span>
+          }
+          htmlFor="password"
+        >
+          <PasswordInput
+            id="password"
+            shown={showPassword}
+            onToggle={() => setShowPassword(!showPassword)}
+            placeholder="Your password"
+            autoComplete="current-password"
+            className={authInputCls}
+            {...register("password")}
+          />
+          <FieldError>{errors.password?.message}</FieldError>
+        </Field>
 
-          <Button
-            type="submit"
-            className="w-full"
-            size="lg"
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? (
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-background border-t-transparent" />
-            ) : (
-              <>
-                Sign in
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </>
-            )}
-          </Button>
-        </form>
-
-        {/* Footer */}
-        <p className="text-center text-sm text-muted-foreground">
-          Don&apos;t have an account?{" "}
-          <Link
-            href="/signup"
-            className="font-medium text-foreground hover:underline underline-offset-4"
-          >
-            Get started
-          </Link>
-        </p>
-      </div>
-    </div>
+        <Button type="submit" size="lg" className="mt-2 w-full" disabled={isSubmitting}>
+          {isSubmitting ? (
+            <Spinner />
+          ) : (
+            <>
+              Sign in
+              <ArrowRight className="h-4 w-4" />
+            </>
+          )}
+        </Button>
+      </form>
+      <AuthFooter>
+        New to Graphifai?{" "}
+        <Link href="/signup" className={linkCls}>
+          Create an account
+        </Link>
+      </AuthFooter>
+    </>
   );
 }

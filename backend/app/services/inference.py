@@ -14,8 +14,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+import logging
+
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 CLASSIFICATION = "classification"
 REGRESSION = "regression"
@@ -51,6 +55,18 @@ class LoadedModel:
     text_categoricals: list[str] = field(default_factory=list)
     # True/False columns: 1/0, "yes"/"no", "true"/"false" are mapped onto them.
     bool_categoricals: list[str] = field(default_factory=list)
+
+    @property
+    def threshold(self) -> float | None:
+        """Binary models: probability of the second class at or above which it is predicted."""
+        value = self.artifacts.get("threshold")
+        return None if value is None else float(value)
+
+    @property
+    def environment_warnings(self) -> list[dict]:
+        from app.services.environment import mismatches
+
+        return mismatches(self.artifacts.get("environment"))
 
     @property
     def estimator(self):
@@ -169,6 +185,13 @@ def from_artifacts(artifacts: dict, task: str | None = None) -> LoadedModel:
     if task not in (CLASSIFICATION, REGRESSION):
         task = CLASSIFICATION if hasattr(pipeline, "predict_proba") else REGRESSION
 
+    from app.services.encoders import EncoderError, network_estimators
+
+    try:
+        for net in network_estimators(pipeline):
+            net.check_weights()  # pretrained weights live outside the model file
+    except EncoderError as exc:
+        raise ModelArtifactError(str(exc)) from exc
     encoders = artifacts.get("encoders") or {}
     numeric, categorical = _input_column_types(pipeline, features)
     background = artifacts.get("background")
@@ -197,7 +220,11 @@ async def load_model(model) -> LoadedModel:
     if not model.model_s3_key:
         raise ModelArtifactError("Model artifacts are not available. Retrain the model.")
     raw = await StorageService().download(model.model_s3_key)
-    return from_artifacts(cloudpickle.loads(raw), getattr(model, "task", None))
+    lm = from_artifacts(cloudpickle.loads(raw), getattr(model, "task", None))
+    for m in lm.environment_warnings:
+        logger.warning(f"Model {getattr(model, 'id', '?')} was trained with {m['package']} {m['trained_with']}, "
+                       f"running {m['running']}: predictions may differ. Retrain to be safe.")
+    return lm
 
 
 # ── Input handling ──────────────────────────────────────────────────────
@@ -220,18 +247,23 @@ def prepare_input(lm: LoadedModel, data: pd.DataFrame | dict | list[dict], *, re
         df = data
 
     spec = lm.artifacts.get("forecast")
-    # A forecasting model needs only the date: its other columns are built
-    # from the series stored with the model.
-    required = [spec.date_column] if spec is not None else lm.features
+    # A forecasting model needs only the date (and, for a panel, the series; known-ahead
+    # columns are checked per date): its other columns are built from the stored series.
+    if spec is None:
+        required = lm.features
+    else:
+        required = [spec.date_column] + ([spec.series_column] if getattr(spec, "series_column", None) else [])
     missing = [f for f in required if f not in df.columns]
     if missing and require_all:
         shown = ", ".join(missing[:10]) + (" …" if len(missing) > 10 else "")
         raise InputError(f"Missing required feature(s): {shown}")
 
     X = df.reindex(columns=lm.features).copy()
+    from app.services.features import to_number
+
     for col in lm.numeric_features:
         if col in X.columns:
-            X[col] = pd.to_numeric(X[col], errors="coerce").replace([np.inf, -np.inf], np.nan).astype(float)
+            X[col] = to_number(X[col])
     for col in lm.categorical_features:
         if col in X.columns:
             X[col] = X[col].astype(object).where(X[col].notna(), np.nan)
@@ -256,18 +288,38 @@ def _fill_forecast_columns(spec, X: pd.DataFrame) -> pd.DataFrame:
     has_date = dates.notna().to_numpy()
     if not has_date.all():
         raise InputError(f"Every row needs a date in '{spec.date_column}' for a forecasting model.")
+    panel = hasattr(spec, "specs")
     try:
-        built = forecast_frame(spec, dates)
+        if panel:
+            from app.services.forecast_panel import _key, panel_frame
+
+            series_col = spec.series_column
+            if series_col and X[series_col].isna().any():
+                raise InputError(f"Every row needs a value in '{series_col}' (which series to forecast).")
+            built = panel_frame(spec, X[spec.input_columns])
+            names = X[series_col].map(_key) if series_col else pd.Series([""] * len(X), index=X.index)
+            histories = {name: spec.specs[name].history for name in names.unique()}
+        else:
+            built = forecast_frame(spec, dates)
+            names = pd.Series([""] * len(X), index=X.index)
+            histories = {"": spec.history}
     except ForecastError as e:
         raise InputError(str(e)) from e
-    hist_dates = spec.history[spec.date_column]
-    earliest = hist_dates.iloc[min(spec.warmup, len(hist_dates) - 1)]
-    too_early = pd.to_datetime(built[spec.date_column]) < earliest
-    if too_early.any():
-        raise InputError(
-            f"{pd.Timestamp(built[spec.date_column][too_early].iloc[0]).date()} is too early: forecasts need "
-            f"{spec.warmup} earlier values, so the first usable date is {pd.Timestamp(earliest).date()}."
-        )
+    built_dates = pd.to_datetime(built[spec.date_column]).to_numpy()
+    for name, history in histories.items():
+        hist_dates = history[spec.date_column]
+        earliest = hist_dates.iloc[min(spec.warmup, len(hist_dates) - 1)]
+        too_early = (names.to_numpy() == name) & (built_dates < np.datetime64(pd.Timestamp(earliest)))
+        if too_early.any():
+            where = f" for series '{name}'" if panel and spec.series_column else ""
+            raise InputError(
+                f"{pd.Timestamp(built_dates[too_early][0]).date()} is too early{where}: forecasts need "
+                f"{spec.warmup} earlier values, so the first usable date is {pd.Timestamp(earliest).date()}."
+            )
+    if panel:
+        for col in spec.known:
+            X[col] = built[col].to_numpy(dtype=float)
+        X[spec.date_column] = built[spec.date_column].to_numpy()
     for col in spec.lag_columns:
         current = X.loc[has_date, col].to_numpy(dtype=float)
         X.loc[has_date, col] = np.where(np.isnan(current), built[col].to_numpy(dtype=float), current)
@@ -280,6 +332,27 @@ def forecast(lm: LoadedModel, steps: int | None = None) -> list[dict]:
     if spec is None:
         raise InputError("This model is not a forecasting model.")
     steps = min(int(steps or spec.horizon), spec.horizon)
+    if hasattr(spec, "specs"):  # a panel: the next steps of every series
+        if spec.known:
+            raise InputError(
+                f"This model uses values known ahead ({', '.join(spec.known)}): send them with each date "
+                "to the prediction endpoint instead."
+            )
+        frames = []
+        for name, s in spec.specs.items():
+            part = pd.DataFrame({spec.date_column: s.future_dates(steps)})
+            if spec.series_column:
+                part[spec.series_column] = name
+            frames.append(part)
+        rows = pd.concat(frames, ignore_index=True)
+        result = predict(lm, prepare_input(lm, rows, require_all=True))
+        out = []
+        for i, (d, v, r) in enumerate(zip(rows[spec.date_column], result.values, result.intervals)):
+            point = {"date": pd.Timestamp(d).isoformat(), "prediction": v, "interval": r}
+            if spec.series_column:
+                point["series"] = rows[spec.series_column].iloc[i]
+            out.append(point)
+        return out
     dates = spec.future_dates(steps)
     result = predict(lm, prepare_input(lm, pd.DataFrame({spec.date_column: dates}), require_all=True))
     return [
@@ -318,7 +391,6 @@ def predict(lm: LoadedModel, X: pd.DataFrame) -> PredictionResult:
             intervals=[interval_for(conformal, v) for v in values],
         )
 
-    labels = [_label_for(lm, v) for v in raw]
     proba = None
     if hasattr(lm.pipeline, "predict_proba"):
         try:
@@ -328,6 +400,10 @@ def predict(lm: LoadedModel, X: pd.DataFrame) -> PredictionResult:
     class_labels = lm.class_labels
     if proba is not None and (class_labels is None or proba.shape[1] != len(class_labels)):
         proba = None
+    if lm.threshold is not None and proba is not None and proba.shape[1] == 2:
+        # The cut-off chosen at training time (see diagnostics.choose_threshold).
+        raw = lm.estimator_classes[(proba[:, 1] >= lm.threshold).astype(int)]
+    labels = [_label_for(lm, v) for v in raw]
     confidence = [float(row.max()) for row in proba] if proba is not None else [None] * len(labels)
     return PredictionResult(values=labels, probabilities=proba, class_labels=class_labels, confidence=confidence)
 
@@ -348,6 +424,11 @@ def processed_to_original(lm: LoadedModel) -> list[str] | None:
         cols = [str(c) for c in cols]
         if name == "numeric":
             mapping.extend(cols)
+            # Missing-value indicators follow the imputed values, one per column that had blanks.
+            imputer = transformer.steps[0][1] if hasattr(transformer, "steps") else transformer
+            indicator = getattr(imputer, "indicator_", None)
+            if indicator is not None:
+                mapping.extend(cols[int(i)] for i in indicator.features_)
             continue
         if hasattr(transformer, "output_sources_"):  # DateFeatures / TextFeatures: several outputs per column
             mapping.extend(str(c) for c in transformer.output_sources_)
@@ -438,20 +519,28 @@ def _make_explainer(lm: LoadedModel, background_t: np.ndarray | None):
     import shap
 
     est = lm.estimator
-    if hasattr(est, "feature_importances_") or hasattr(est, "estimators_"):
+    if hasattr(est, "feature_importances_") or hasattr(est, "estimators_") or hasattr(est, "_predictors"):
         try:
             return shap.TreeExplainer(est), "tree"
         except Exception:
             pass
     if hasattr(est, "coef_") and background_t is not None and len(background_t) >= 2:
         try:
-            return shap.LinearExplainer(est, background_t), "linear"
+            model = est
+            if hasattr(est, "y_scale_"):  # StandardizedTarget: coefficients are in standardized units
+                scale, mean = float(est.y_scale_), float(est.y_mean_)
+                model = (np.asarray(est.coef_, dtype=float) * scale,
+                         float(np.ravel(est.intercept_)[0]) * scale + mean)
+            return shap.LinearExplainer(model, background_t), "linear"
         except Exception:
             pass
     if background_t is None or len(background_t) < 2:
         raise ModelArtifactError("Not enough reference data to explain this model.")
     fn = est.predict_proba if (lm.is_classification and hasattr(est, "predict_proba")) else est.predict
-    return shap.explainers.Permutation(fn, background_t[:50]), "permutation"
+    # Each permutation's attributions add up exactly to prediction minus average,
+    # so a few antithetic permutations over 25 reference rows keep explanations
+    # additive while making them affordable for slow models (SVM, ensembles).
+    return shap.explainers.Permutation(fn, background_t[:25]), "permutation"
 
 
 def explain(
@@ -473,7 +562,10 @@ def explain(
     Xt = _transform(lm, X)
 
     explainer, kind = _make_explainer(lm, background_t)
-    sv = explainer(Xt)
+    if kind == "permutation":
+        sv = explainer(Xt, max_evals=min(500, 6 * Xt.shape[1] + 1), silent=True)
+    else:
+        sv = explainer(Xt)
     values = np.asarray(sv.values, dtype=float)
     base = np.asarray(sv.base_values, dtype=float)
     labels = lm.class_labels or []

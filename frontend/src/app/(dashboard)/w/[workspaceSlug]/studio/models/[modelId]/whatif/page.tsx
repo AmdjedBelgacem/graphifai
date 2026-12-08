@@ -1,31 +1,29 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useParams } from "next/navigation";
+import { useState, useCallback, useEffect, useMemo, useId } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Lightbulb, Loader2, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { WhatIfSlider } from "@/components/dashboard/WhatIfSlider";
 import { WhatIfButtonGroup } from "@/components/dashboard/WhatIfButtonGroup";
-import { ModelOutputCard } from "@/components/dashboard/ModelOutputCard";
-import { BaselineComparisonCard } from "@/components/dashboard/BaselineComparisonCard";
-import { SHAPContributionsCard } from "@/components/dashboard/SHAPContributionsCard";
-import { AnalyzerInsightCard } from "@/components/dashboard/AnalyzerInsightCard";
-import { MobileTopBar } from "@/components/dashboard/MobileTopBar";
-import { MobileBottomNav } from "@/components/dashboard/MobileBottomNav";
+import { ModelOutput, formatPrediction } from "@/components/dashboard/ModelOutputCard";
+import { SHAPContributions } from "@/components/dashboard/SHAPContributionsCard";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
-  ArrowLeft,
-  RotateCcw,
-  Save,
-  Settings,
-  Loader2,
-  ChevronRight,
-} from "lucide-react";
-import { toast } from "sonner";
+  MainPane,
+  InspectorSection,
+  Section,
+  Group,
+  Notice,
+  EmptyState,
+  NativeSelect,
+  TextArea,
+  TextInput,
+} from "@/components/workbench";
 
 interface ModelDetail {
   id: string;
@@ -198,9 +196,49 @@ function buildFeatureDefs(
   });
 }
 
+/** A labelled free-text / typed-value input (ids unique per mount). */
+function TypedInput({ f, value, onChange }: { f: FeatureDef; value: string; onChange: (v: string) => void }) {
+  const id = useId();
+  const listId = `${id}-values`;
+  return (
+    <div className="min-w-0 space-y-2">
+      <label htmlFor={id} className="block text-callout font-medium text-foreground">{f.label}</label>
+      {f.type === "text" ? (
+        <TextArea
+          id={id}
+          rows={3}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="Type text; it is read as word features"
+        />
+      ) : f.type === "select" && f.options && f.options.length > 0 ? (
+        <NativeSelect id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+          {f.options.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </NativeSelect>
+      ) : (
+        <>
+          <TextInput
+            id={id}
+            list={f.options?.length ? listId : undefined}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder="Type a value"
+          />
+          {!!f.options?.length && (
+            <datalist id={listId}>
+              {f.options.map((opt) => <option key={opt} value={opt} />)}
+            </datalist>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function WhatIfAnalyzerPage() {
   const params = useParams();
-  const router = useRouter();
   const slug = params.workspaceSlug as string;
   const modelId = params.modelId as string;
 
@@ -299,6 +337,7 @@ export default function WhatIfAnalyzerPage() {
     }
     return [];
   }, [prediction, model]);
+  const contributionsArePerPrediction = !!prediction?.shap_explanation?.contributions;
 
   const isClassification = model?.task === "classification";
   const predictionLabel = prediction?.label;
@@ -310,222 +349,186 @@ export default function WhatIfAnalyzerPage() {
   const insightMessage = useMemo(() => {
     if (shapContributions.length === 0) return "Adjust features to see insights.";
     const top = shapContributions[0];
+    // The model's global values are mean |SHAP| (no direction): only a per-prediction value has a sign.
+    if (!prediction?.shap_explanation?.contributions) {
+      return `"${top.feature}" has the strongest influence overall — it moves predictions by ${Math.abs(top.value).toFixed(3)} on average.`;
+    }
     const direction = top.value > 0 ? "increases" : "decreases";
-    return ` "${top.feature}" has the strongest influence — it ${direction} the prediction by ${Math.abs(top.value).toFixed(3)}.`;
-  }, [shapContributions]);
+    return `"${top.feature}" has the strongest influence — it ${direction} the prediction by ${Math.abs(top.value).toFixed(3)}.`;
+  }, [shapContributions, prediction]);
 
   const isLoading = modelLoading || datasetLoading;
 
-  return (
+  // Inputs grouped by kind, each kind one Section (order inside a kind = the model's column order).
+  const groups = useMemo(() => {
+    const date = featureDefs.filter((f) => model?.date_column && f.name === model.date_column);
+    const rest = featureDefs.filter((f) => !date.includes(f));
+    return [
+      { key: "date", title: "Forecast date", description: "The dates this model can forecast.", items: date },
+      { key: "numbers", title: "Numbers", description: "Ranges are the lowest and highest values in the training data.", items: rest.filter((f) => f.type === "slider") },
+      { key: "choices", title: "Categories", description: undefined, items: rest.filter((f) => f.type === "button_group" || f.type === "select" || f.type === "combo" || f.type === "toggle") },
+      { key: "text", title: "Text", description: "Typed text is read as word features, as in training.", items: rest.filter((f) => f.type === "text") },
+    ].filter((g) => g.items.length > 0);
+  }, [featureDefs, model]);
+
+  const renderInput = (f: FeatureDef) => {
+    if (f.type === "slider") {
+      return (
+        <WhatIfSlider
+          key={f.name}
+          label={f.label}
+          value={Number(features[f.name] ?? f.default)}
+          min={f.min!}
+          max={f.max!}
+          step={f.step}
+          onChange={(v) => updateFeature(f.name, v)}
+        />
+      );
+    }
+    if (f.type === "button_group" && f.options) {
+      return (
+        <WhatIfButtonGroup
+          key={f.name}
+          label={f.label}
+          options={f.options}
+          value={String(features[f.name] ?? f.default)}
+          onChange={(v) => updateFeature(f.name, v)}
+        />
+      );
+    }
+    if (f.type === "toggle") {
+      return (
+        <label key={f.name} className="flex min-h-9 items-center justify-between gap-3">
+          <span className="text-callout font-medium text-foreground">{f.label}</span>
+          <Switch
+            checked={Boolean(features[f.name] ?? f.default)}
+            onCheckedChange={(v) => updateFeature(f.name, v)}
+            aria-label={`Toggle ${f.label}`}
+          />
+        </label>
+      );
+    }
+    if (f.type === "select" || f.type === "text" || f.type === "combo") {
+      return (
+        <TypedInput
+          key={f.name}
+          f={f}
+          value={String(features[f.name] ?? f.default)}
+          onChange={(v) => updateFeature(f.name, v)}
+        />
+      );
+    }
+    return null;
+  };
+
+  // A compact live readout in the header, so the result shows at every width
+  // (the inspector is a slide-over below 1440 px).
+  // The last value stays while a new one is computed (no flicker on every slider move).
+  const liveReadout = prediction ? (
+    <span className="flex items-center gap-1.5 text-foreground" data-tour="whatif-readout">
+      <span>
+        Prediction{" "}
+        <span className="font-semibold tabular-nums text-primary">
+          {isClassification ? predictionLabel || "—" : formatPrediction(currentPrediction)}
+        </span>
+        {currentConfidence != null && <span className="text-muted-foreground tabular-nums"> · {Math.round(currentConfidence * 100)}% confident</span>}
+      </span>
+      {isComputing && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Computing prediction" />}
+    </span>
+  ) : isComputing ? (
+    <span className="flex items-center gap-1.5">
+      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+      Computing…
+    </span>
+  ) : null;
+
+  const inspector = (
     <>
-      <MobileTopBar />
-      <div className="dashboard-content space-y-6">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <button
-            onClick={() => router.push(`/w/${slug}/studio/models/${modelId}`)}
-            className="hover:text-foreground transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
-          >
-            {model?.name ?? "Model"}
-          </button>
-          <ChevronRight className="h-3.5 w-3.5" />
-          <span className="text-foreground">What-If Analyzer</span>
-        </div>
-
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              What-If Simulation
-            </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Adjust feature values to see how predictions change in real time.
+      <InspectorSection
+        title="Prediction"
+        tour="whatif-prediction"
+        action={isComputing ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Computing prediction" /> : undefined}
+      >
+        {prediction ? (
+          <ModelOutput
+            prediction={currentPrediction}
+            confidence={currentConfidence}
+            interval={prediction?.interval}
+            task={model?.task}
+            label={predictionLabel}
+            targetColumn={model?.target_column}
+          />
+        ) : (
+          <p className="text-subhead text-muted-foreground">
+            {isComputing ? "Computing prediction…" : "Adjust features to see the model output."}
+          </p>
+        )}
+      </InspectorSection>
+      {shapContributions.length > 0 && (
+        <InspectorSection tour="whatif-why" title={contributionsArePerPrediction ? "Why this prediction" : "What matters overall"}>
+          <SHAPContributions contributions={shapContributions} signed={contributionsArePerPrediction} />
+          {!contributionsArePerPrediction && (
+            <p className="mt-3 text-subhead text-muted-foreground">
+              Average SHAP values from training; this prediction has no explanation of its own.
             </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button variant="outline" onClick={resetDefaults} disabled={isLoading}>
-              <RotateCcw className="mr-2 h-4 w-4" />
-              Reset
-            </Button>
-          </div>
-        </div>
-
-        <div className="whatif-layout-grid">
-          <div className="space-y-0">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="flex items-center gap-2">
-                <Settings className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-base font-semibold text-foreground">Features</h2>
-              </div>
-              <Badge variant="secondary" className="text-[10px] font-bold uppercase tracking-wider px-2 py-0 h-5">
-                {featureDefs.length} Features
-              </Badge>
-            </div>
-
-            {isLoading ? (
-              <div className="space-y-4">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <Card key={i}>
-                    <CardContent className="p-5 space-y-3">
-                      <Skeleton className="h-4 w-32" />
-                      <Skeleton className="h-3 w-full" />
-                      <Skeleton className="h-3 w-24" />
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {featureDefs.map((f) => {
-                  if (f.type === "slider") {
-                    return (
-                      <WhatIfSlider
-                        key={f.name}
-                        label={f.label}
-                        value={Number(features[f.name] ?? f.default)}
-                        min={f.min!}
-                        max={f.max!}
-                        step={f.step}
-                        icon={<Settings className="h-4 w-4 text-muted-foreground" />}
-                        onChange={(v) => updateFeature(f.name, v)}
-                      />
-                    );
-                  }
-
-                  if (f.type === "button_group" && f.options) {
-                    return (
-                      <WhatIfButtonGroup
-                        key={f.name}
-                        label={f.label}
-                        options={f.options}
-                        value={String(features[f.name] ?? f.default)}
-                        icon={<Settings className="h-4 w-4 text-muted-foreground" />}
-                        onChange={(v) => updateFeature(f.name, v)}
-                      />
-                    );
-                  }
-
-                  if (f.type === "toggle") {
-                    return (
-                      <div
-                        key={f.name}
-                        className="flex items-center justify-between rounded-xl border bg-card p-4"
-                      >
-                        <span className="text-sm font-semibold text-foreground">{f.label}</span>
-                        <Switch
-                          checked={Boolean(features[f.name] ?? f.default)}
-                          onCheckedChange={(v) => updateFeature(f.name, v)}
-                          aria-label={`Toggle ${f.label}`}
-                        />
-                      </div>
-                    );
-                  }
-
-                  if (f.type === "select" && f.options && f.options.length > 0) {
-                    return (
-                      <div key={f.name} className="rounded-xl border bg-card p-4">
-                        <span className="text-sm font-semibold text-foreground mb-3 block">{f.label}</span>
-                        <select
-                          value={String(features[f.name] ?? f.default)}
-                          onChange={(e) => updateFeature(f.name, e.target.value)}
-                          className="w-full h-10 rounded-xl border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring"
-                        >
-                          {f.options.map((opt) => (
-                            <option key={opt} value={opt}>{opt}</option>
-                          ))}
-                        </select>
-                      </div>
-                    );
-                  }
-
-                  if (f.type === "text") {
-                    return (
-                      <div key={f.name} className="rounded-xl border bg-card p-4">
-                        <label htmlFor={`wf-${f.name}`} className="text-sm font-semibold text-foreground mb-3 block">{f.label}</label>
-                        <textarea
-                          id={`wf-${f.name}`}
-                          rows={3}
-                          value={String(features[f.name] ?? f.default)}
-                          onChange={(e) => updateFeature(f.name, e.target.value)}
-                          placeholder="Type text; it is read as word features"
-                          className="w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring"
-                        />
-                      </div>
-                    );
-                  }
-
-                  if (f.type === "combo" || (f.type === "select" && !f.options?.length)) {
-                    const listId = `wf-${f.name}-values`;
-                    return (
-                      <div key={f.name} className="rounded-xl border bg-card p-4">
-                        <label htmlFor={`wf-${f.name}`} className="text-sm font-semibold text-foreground mb-3 block">{f.label}</label>
-                        <input
-                          id={`wf-${f.name}`}
-                          list={f.options?.length ? listId : undefined}
-                          value={String(features[f.name] ?? f.default)}
-                          onChange={(e) => updateFeature(f.name, e.target.value)}
-                          placeholder="Type a value"
-                          className="w-full h-10 rounded-xl border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring"
-                        />
-                        {!!f.options?.length && (
-                          <datalist id={listId}>
-                            {f.options.map((opt) => <option key={opt} value={opt} />)}
-                          </datalist>
-                        )}
-                      </div>
-                    );
-                  }
-
-                  return null;
-                })}
-
-                {featureDefs.length === 0 && !isLoading && (
-                  <Card>
-                    <CardContent className="p-10 text-center">
-                      <p className="text-sm text-muted-foreground">No features found for this model.</p>
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-5">
-            {isComputing && (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Computing prediction...
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-4">
-              {prediction ? (
-                <ModelOutputCard
-                  prediction={currentPrediction}
-                  confidence={currentConfidence}
-                  interval={prediction?.interval}
-                  task={model?.task}
-                  label={predictionLabel}
-                  targetColumn={model?.target_column}
-                />
-              ) : (
-                <Card>
-                  <CardContent className="p-5 text-center">
-                    <p className="text-sm text-muted-foreground">
-                      {isComputing ? "Computing prediction..." : "Adjust features to see the model output."}
-                    </p>
-                  </CardContent>
-                </Card>
-              )}
-            </div>
-
-            {shapContributions.length > 0 && (
-              <SHAPContributionsCard contributions={shapContributions} />
-            )}
-
-            <AnalyzerInsightCard message={insightMessage} />
-          </div>
-        </div>
-      </div>
-      <MobileBottomNav slug={slug} />
+          )}
+        </InspectorSection>
+      )}
+      <InspectorSection tour="whatif-insight">
+        <Notice tone="info" icon={Lightbulb}>{insightMessage}</Notice>
+      </InspectorSection>
     </>
+  );
+
+  return (
+    <MainPane
+      title="What-If"
+      meta={
+        <>
+          <span>{model ? `${model.name} · predicts ${model.target_column}` : "Adjust inputs to see how the prediction changes."}</span>
+          {liveReadout}
+        </>
+      }
+      back={{ href: `/w/${slug}/studio/models/${modelId}`, label: model?.name ?? "Model" }}
+      backAlways
+      actions={
+        <Button size="sm" variant="secondary" data-tour="whatif-reset" onClick={resetDefaults} disabled={isLoading}>
+          <RotateCcw className="h-3.5 w-3.5" />
+          Reset
+        </Button>
+      }
+      inspector={inspector}
+      inspectorLabel="Prediction"
+    >
+      {isLoading ? (
+        <Section title="Inputs">
+          <Group padded className="space-y-5">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="space-y-2">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-2 w-full" />
+              </div>
+            ))}
+          </Group>
+        </Section>
+      ) : featureDefs.length === 0 ? (
+        <EmptyState icon={SlidersHorizontal} title="No inputs" description="No features found for this model." />
+      ) : (
+        groups.map((g) => (
+          <Section
+            key={g.key}
+            tour={`whatif-${g.key}`}
+            title={`${g.title} · ${g.items.length}`}
+            description={g.description}
+          >
+            <Group padded>
+              <div className="grid gap-x-8 gap-y-6 @2xl:grid-cols-2">
+                {g.items.map(renderInput)}
+              </div>
+            </Group>
+          </Section>
+        ))
+      )}
+    </MainPane>
   );
 }

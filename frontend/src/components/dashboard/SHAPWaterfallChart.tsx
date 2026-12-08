@@ -1,9 +1,8 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ArrowUp, ArrowDown, Minus, TrendingUp, TrendingDown } from "lucide-react";
+import { Group, Metric, MetricStrip } from "@/components/workbench";
 
 interface Contribution {
   feature: string;
@@ -20,6 +19,10 @@ interface SHAPWaterfallChartProps {
   className?: string;
 }
 
+/* Raises the prediction: red; lowers it: blue (the diverging chart colours). Arrows and signs carry it too. */
+const UP = "var(--viz-div-neg)";
+const DOWN = "var(--viz-div-pos)";
+
 function formatNum(n: number) {
   if (Math.abs(n) >= 10000) return n.toExponential(2);
   if (Math.abs(n) >= 1000) return n.toFixed(0);
@@ -28,7 +31,7 @@ function formatNum(n: number) {
 }
 
 function formatInputValue(v: number | string | null | undefined): string {
-  if (v === undefined || v === null) return "\u2014";
+  if (v === undefined || v === null) return "—";
   if (typeof v === "number") {
     if (Math.abs(v) >= 1000) return v.toFixed(0);
     if (Math.abs(v) >= 1) return v.toFixed(2);
@@ -37,6 +40,10 @@ function formatInputValue(v: number | string | null | undefined): string {
   return String(v).length > 20 ? String(v).slice(0, 20) + "..." : String(v);
 }
 
+/**
+ * One prediction, step by step: from the base value, each column pushes it up or down.
+ * Self-contained: a MetricStrip (base → prediction) over one Group with the drivers and the steps.
+ */
 export function SHAPWaterfallChart({
   base_value,
   contributions,
@@ -48,181 +55,116 @@ export function SHAPWaterfallChart({
   const fullRange = Math.max(Math.abs(prediction - base_value), maxAbs);
   const topPositive = sorted.filter((c) => c.shap_value > 0).slice(0, 3);
   const topNegative = sorted.filter((c) => c.shap_value < 0).slice(0, 3);
+  const change = prediction - base_value;
 
   let runningTotal = base_value;
 
   return (
-    <Card className={cn("border-border/60", className)}>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <CardTitle className="text-[15px] font-semibold">SHAP Waterfall</CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              How each feature pushes the prediction from the base value
-            </p>
-          </div>
-          <Badge variant="secondary" className="text-[11px] font-mono">
-            {sorted.length} features
-          </Badge>
-        </div>
-      </CardHeader>
-      <CardContent>
-        {/* Summary bar: base → prediction */}
-        <div className="flex items-center justify-between mb-5 bg-muted/40 rounded-lg px-4 py-2.5">
-          <div className="text-center">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Base</p>
-            <p className="text-sm font-semibold font-mono tabular-nums">{formatNum(base_value)}</p>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <TrendingUp className={cn(
-              "h-4 w-4",
-              prediction >= base_value ? "text-emerald-500" : "text-rose-500"
-            )} />
-            <span className={cn(
-              "text-[11px] font-medium",
-              prediction >= base_value ? "text-emerald-500" : "text-rose-500"
-            )}>
-              {prediction >= base_value ? "+" : ""}{formatNum(prediction - base_value)}
+    <div className={cn("min-w-0 space-y-3", className)}>
+      <MetricStrip className="grid-cols-1 @md:grid-cols-3 @2xl:grid-cols-3">
+        <Metric label="Base value" value={formatNum(base_value)} />
+        <Metric
+          label="Change"
+          value={
+            <span className="inline-flex items-center gap-1" style={{ color: change >= 0 ? UP : DOWN }}>
+              {change >= 0 ? <ArrowUp className="h-4 w-4" aria-hidden /> : <ArrowDown className="h-4 w-4" aria-hidden />}
+              {change >= 0 ? "+" : ""}{formatNum(change)}
             </span>
-          </div>
-          <div className="text-center">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Prediction</p>
-            <p className="text-sm font-semibold font-mono tabular-nums">{formatNum(prediction)}</p>
-          </div>
-        </div>
+          }
+          detail={change >= 0 ? "pushed up" : "pushed down"}
+        />
+        <Metric label="Prediction" value={formatNum(prediction)} detail={`${sorted.length} features`} />
+      </MetricStrip>
 
-        {/* Top positive / negative contributors */}
+      <Group>
         {(topPositive.length > 0 || topNegative.length > 0) && (
-          <div className="grid grid-cols-2 gap-3 mb-5">
-            {topPositive.length > 0 && (
-              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
-                <div className="flex items-center gap-1 mb-1.5">
-                  <ArrowUp className="h-3 w-3 text-emerald-500" />
-                  <span className="text-[10px] font-semibold text-emerald-500 uppercase tracking-wider">
-                    Top Drivers Up
-                  </span>
+          <div className="grid gap-4 px-4 py-3 hairline-b @xl:grid-cols-2">
+            {[
+              { list: topPositive, title: "Top drivers up", icon: ArrowUp, color: UP },
+              { list: topNegative, title: "Top drivers down", icon: ArrowDown, color: DOWN },
+            ].map(({ list, title, icon: Icon, color }) =>
+              list.length > 0 ? (
+                <div key={title}>
+                  <p className="mb-1 flex items-center gap-1 text-subhead font-medium text-foreground">
+                    <Icon className="h-3.5 w-3.5" style={{ color }} aria-hidden />
+                    {title}
+                  </p>
+                  {list.map((c) => (
+                    <div key={c.feature} className="flex justify-between gap-2 py-0.5 text-subhead">
+                      <span className="truncate text-muted-foreground">{c.feature.replace(/_/g, " ")}</span>
+                      <span className="shrink-0 tabular-nums text-foreground">
+                        {c.shap_value > 0 ? "+" : ""}{formatNum(c.shap_value)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                {topPositive.map((c) => (
-                  <div key={c.feature} className="flex justify-between text-[11px] py-0.5">
-                    <span className="text-muted-foreground truncate mr-2">{c.feature.replace(/_/g, " ")}</span>
-                    <span className="font-mono text-emerald-400 tabular-nums shrink-0">+{formatNum(c.shap_value)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {topNegative.length > 0 && (
-              <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 px-3 py-2">
-                <div className="flex items-center gap-1 mb-1.5">
-                  <ArrowDown className="h-3 w-3 text-rose-500" />
-                  <span className="text-[10px] font-semibold text-rose-500 uppercase tracking-wider">
-                    Top Drivers Down
-                  </span>
-                </div>
-                {topNegative.map((c) => (
-                  <div key={c.feature} className="flex justify-between text-[11px] py-0.5">
-                    <span className="text-muted-foreground truncate mr-2">{c.feature.replace(/_/g, " ")}</span>
-                    <span className="font-mono text-rose-400 tabular-nums shrink-0">{formatNum(c.shap_value)}</span>
-                  </div>
-                ))}
-              </div>
+              ) : <div key={title} />
             )}
           </div>
         )}
 
-        {/* Waterfall bars */}
-        <div className="space-y-0.5">
-          {/* Header */}
-          <div className="flex items-center text-[10px] text-muted-foreground font-medium mb-2 px-1">
-            <span className="w-1/4">Feature</span>
-            <span className="w-1/6 text-right">Input</span>
-            <span className="w-2/5">Contribution</span>
-            <span className="w-1/5 text-right">Running</span>
-          </div>
+        <div className="min-w-0 overflow-x-auto">
+          <div className="min-w-[480px] px-4 py-3">
+            <div className="mb-1 flex items-center text-subhead font-medium text-muted-foreground">
+              <span className="w-1/4">Feature</span>
+              <span className="w-1/6 pr-2 text-right">Input</span>
+              <span className="w-2/5">Contribution</span>
+              <span className="w-1/5 text-right">Running</span>
+            </div>
 
-          {/* Base value row */}
-          <div className="flex items-center h-7 px-1 border-b border-border/30 mb-1">
-            <span className="text-[11px] text-muted-foreground font-medium w-1/4">Base value</span>
-            <span className="w-1/6" />
-            <span className="w-2/5" />
-            <span className="text-[11px] font-mono tabular-nums w-1/5 text-right text-muted-foreground">{formatNum(base_value)}</span>
-          </div>
+            <div className="flex h-8 items-center hairline-b">
+              <span className="w-1/4 text-subhead text-muted-foreground">Base value</span>
+              <span className="w-1/6" />
+              <span className="w-2/5" />
+              <span className="w-1/5 text-right text-subhead tabular-nums text-muted-foreground">{formatNum(base_value)}</span>
+            </div>
 
-          {sorted.map((c, i) => {
-            const isPositive = c.shap_value >= 0;
-            const barWidthRatio = Math.abs(c.shap_value) / fullRange;
-            const barWidthPct = Math.max(barWidthRatio * 100, 1);
-            runningTotal = runningTotal + c.shap_value;
-
-            return (
-              <div
-                key={c.feature}
-                className={cn(
-                  "flex items-center h-8 px-1 rounded transition-colors",
-                  i % 2 === 0 ? "bg-transparent" : "bg-muted/15"
-                )}
-              >
-                {/* Feature name */}
-                <span className="text-[12px] font-medium text-foreground w-1/4 truncate pr-2" title={c.feature}>
-                  {c.feature.replace(/_/g, " ")}
-                </span>
-
-                {/* Input value */}
-                <span className="text-[10px] font-mono text-muted-foreground w-1/6 text-right pr-2 truncate tabular-nums">
-                  {formatInputValue(c.input_value)}
-                </span>
-
-                {/* Contribution bar */}
-                <div className="w-2/5 flex items-center h-6">
-                  <div className="relative w-full h-5 flex items-center">
-                    <div className="absolute left-1/2 top-0 bottom-0 w-px bg-border/40" />
-                    {isPositive ? (
-                      <div
-                        className="absolute left-1/2 top-0.5 h-[18px] rounded-r-sm bg-gradient-to-r from-emerald-500/60 to-emerald-500/80 transition-all"
-                        style={{ width: `${Math.min(barWidthPct / 2, 48)}%` }}
+            {sorted.map((c) => {
+              const isPositive = c.shap_value >= 0;
+              const barWidthPct = Math.max((Math.abs(c.shap_value) / fullRange) * 100, 1);
+              runningTotal = runningTotal + c.shap_value;
+              const color = isPositive ? UP : DOWN;
+              return (
+                <div key={c.feature} className="flex h-8 items-center">
+                  <span className="w-1/4 truncate pr-2 text-subhead font-medium text-foreground" title={c.feature}>
+                    {c.feature.replace(/_/g, " ")}
+                  </span>
+                  <span className="w-1/6 truncate pr-2 text-right text-subhead tabular-nums text-muted-foreground">
+                    {formatInputValue(c.input_value)}
+                  </span>
+                  <span className="flex h-6 w-2/5 items-center">
+                    <span className="relative flex h-5 w-full items-center">
+                      <span className="absolute inset-y-0 left-1/2 w-px bg-[var(--viz-grid)]" aria-hidden />
+                      <span
+                        className={cn("absolute top-0.5 h-4", isPositive ? "left-1/2 rounded-r-[3px]" : "right-1/2 rounded-l-[3px]")}
+                        style={{ width: `${Math.min(barWidthPct / 2, 48)}%`, background: color }}
+                        aria-hidden
                       />
-                    ) : (
-                      <div
-                        className="absolute right-1/2 top-0.5 h-[18px] rounded-l-sm bg-gradient-to-l from-rose-500/60 to-rose-500/80 transition-all"
-                        style={{ width: `${Math.min(barWidthPct / 2, 48)}%` }}
-                      />
-                    )}
-                  </div>
-                  <span
-                    className={cn(
-                      "text-[10px] font-mono tabular-nums ml-1 w-14 text-right shrink-0",
-                      isPositive ? "text-emerald-400" : "text-rose-400"
-                    )}
-                  >
-                    {isPositive ? "+" : ""}{formatNum(c.shap_value)}
+                    </span>
+                    <span className="ml-1 w-16 shrink-0 text-right text-subhead tabular-nums text-foreground">
+                      {isPositive ? "+" : ""}{formatNum(c.shap_value)}
+                    </span>
+                  </span>
+                  <span className="w-1/5 text-right text-subhead tabular-nums text-muted-foreground">
+                    {formatNum(runningTotal)}
                   </span>
                 </div>
-
-                {/* Running total */}
-                <span className="text-[10px] font-mono tabular-nums w-1/5 text-right text-muted-foreground">
-                  {formatNum(runningTotal)}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Legend */}
-        <div className="flex items-center gap-4 mt-4 pt-3 border-t border-border/50">
-          <div className="flex items-center gap-1.5">
-            <div className="w-3 h-2.5 rounded-sm bg-gradient-to-r from-emerald-500/60 to-emerald-500/80" />
-            <span className="text-[10px] text-muted-foreground">Increases prediction</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <div className="w-3 h-2.5 rounded-sm bg-gradient-to-l from-rose-500/60 to-rose-500/80" />
-            <span className="text-[10px] text-muted-foreground">Decreases prediction</span>
-          </div>
-          <div className="flex items-center gap-1.5 ml-auto">
-            <span className="text-[10px] text-muted-foreground">
-              Contribution = feature pushes value {prediction >= base_value ? "up" : "down"}
-            </span>
+              );
+            })}
           </div>
         </div>
-      </CardContent>
-    </Card>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-subhead text-muted-foreground hairline-t">
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-3 rounded-sm" style={{ background: UP }} aria-hidden />
+            Increases prediction
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-3 rounded-sm" style={{ background: DOWN }} aria-hidden />
+            Decreases prediction
+          </span>
+        </div>
+      </Group>
+    </div>
   );
 }

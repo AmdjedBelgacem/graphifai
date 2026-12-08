@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db as get_db_session
 from app.models.api_key import ApiKey
 from app.models.model import Model
+from app.models.prediction import Prediction
 from app.services import inference
 from app.services.shap_explainer import ensure_background
 from app.services.api_key import consume_rate_limit, validate_api_key
@@ -107,6 +108,24 @@ async def serve_prediction(
         result, shap_values = await run_in_threadpool(_serve_one, lm, body.features, body.return_shap)
     except inference.InputError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+    # Logged like realtime predictions, so monitoring (drift, traffic) sees served traffic too.
+    try:
+        output_data: dict = {"prediction": result.values[0], "source": "serve"}
+        if result.intervals and result.intervals[0]:
+            output_data["interval"] = result.intervals[0]
+        probabilities = result.probability_dict(0)
+        if probabilities:
+            output_data["probabilities"] = probabilities
+        db.add(Prediction(
+            model_id=model.id, workspace_id=model.workspace_id, creator_id=model.creator_id,
+            input_data={str(k): inference.to_jsonable(v) for k, v in body.features.items()},
+            output_data=output_data, confidence=result.confidence[0],
+        ))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        logger.warning("Could not log a served prediction", exc_info=True)
 
     return PredictionResponse(
         prediction=result.values[0],

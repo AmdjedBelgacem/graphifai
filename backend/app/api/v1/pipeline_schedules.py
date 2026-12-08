@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import RBACRequire, get_current_user, pagination_params, resolve_workspace
+from app.core.config import settings
 from app.db.session import get_db as get_db_session
 from app.models.membership import Membership
 from app.models.model import Model
@@ -18,6 +19,14 @@ from app.schemas.pipeline_schedule import ScheduleConfig, ScheduleResponse
 from app.services.pipeline_scheduler import compute_next_run
 
 router = APIRouter()
+
+SCHEDULES_OFF = ("Scheduled pipelines are turned off on this test deployment: nothing runs while nobody uses "
+                 "it. Retrain, predict or check drift from the model page instead.")
+
+
+def _schedules_available() -> None:
+    if settings.hosted:
+        raise HTTPException(status_code=409, detail=SCHEDULES_OFF)
 
 
 @router.get("")
@@ -72,9 +81,11 @@ async def create_schedule(
     db: AsyncSession = Depends(get_db_session),
     membership: Membership = Depends(RBACRequire("train_models")),
 ) -> ScheduleResponse:
+    _schedules_available()
     model = await db.get(Model, body.model_id)
     if not model or model.workspace_id != workspace.id:
         raise HTTPException(status_code=404, detail="Model not found")
+    _validate(body)
 
     next_run = compute_next_run(body.cron_expression)
 
@@ -112,9 +123,12 @@ async def update_schedule(
     db: AsyncSession = Depends(get_db_session),
     membership: Membership = Depends(RBACRequire("train_models")),
 ) -> ScheduleResponse:
+    _schedules_available()
     schedule = await db.get(PipelineSchedule, schedule_id)
     if not schedule or schedule.workspace_id != workspace.id:
         raise HTTPException(status_code=404, detail="Schedule not found")
+    body.schedule_type = schedule.schedule_type
+    _validate(body)
 
     schedule.name = body.name
     schedule.cron_expression = body.cron_expression
@@ -147,3 +161,23 @@ async def delete_schedule(
         raise HTTPException(status_code=404, detail="Schedule not found")
     await db.delete(schedule)
     await db.commit()
+
+
+def _validate(body: ScheduleConfig) -> None:
+    """A schedule that could never run is refused now rather than failing at every tick."""
+    from app.models.pipeline_schedule import ScheduleType
+
+    if compute_next_run(body.cron_expression) is None:
+        raise HTTPException(status_code=422, detail=f"'{body.cron_expression}' is not a valid cron expression.")
+    config = body.config or {}
+    if body.schedule_type == ScheduleType.PREDICTION and not config.get("dataset_id"):
+        raise HTTPException(status_code=422, detail="A prediction schedule needs config.dataset_id (the file to score).")
+    for key in ("dataset_id", "labelled_dataset_id"):
+        if config.get(key):
+            try:
+                uuid.UUID(str(config[key]))
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"config.{key} is not a dataset id.")
+    if body.schedule_type == ScheduleType.DRIFT and config.get("days") is not None:
+        if not isinstance(config["days"], int) or not 1 <= config["days"] <= 365:
+            raise HTTPException(status_code=422, detail="config.days must be a whole number from 1 to 365.")

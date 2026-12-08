@@ -30,9 +30,9 @@ const Checkbox = React.forwardRef<HTMLButtonElement, CheckboxProps>(
           }
         }}
         className={cn(
-          "peer h-4 w-4 shrink-0 rounded-sm border border-primary/40",
+          "peer h-[18px] w-[18px] shrink-0 rounded-[5px] border border-input bg-card",
           "flex items-center justify-center",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
           "disabled:cursor-not-allowed disabled:opacity-40",
           "transition-all",
           (isChecked || isIndeterminate) && "bg-primary border-primary text-primary-foreground",
@@ -40,7 +40,7 @@ const Checkbox = React.forwardRef<HTMLButtonElement, CheckboxProps>(
         )}
         {...props}
       >
-        {isChecked && <Check className="h-3 w-3" />}
+        {isChecked && <Check className="h-3 w-3" strokeWidth={3} />}
         {isIndeterminate && <Minus className="h-3 w-3" />}
       </button>
     );

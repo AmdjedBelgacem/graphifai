@@ -33,7 +33,6 @@ All notable changes to Graphifai are documented here.
 - `ModelResponse`/`ModelDetailResponse` — Added AutoML fields to all API responses
 - `ModelConfigCard.tsx` — Shows AutoML engine, best model name, ensemble size
 - `README.md` — v1.2 badge, AutoML feature description, updated roadmap, 10 badges
-- `AGENTS.md` — v1.2 status, AutoML + deployment readiness, algorithm table
 - `requirements.txt` — Added `autogluon>=1.1.0` (optional), `sentry-sdk>=2.0.0`
 - `docker-compose.yml` / `docker-compose.prod.yml` — Added `LOG_FORMAT`, `SENTRY_DSN` env vars
 
@@ -60,7 +59,6 @@ All notable changes to Graphifai are documented here.
 - `frontend/src/app/(dashboard)/w/[workspaceSlug]/models/[modelId]/page.tsx` — AutoML tab
 - `frontend/src/app/(dashboard)/w/[workspaceSlug]/models/train/page.tsx` — AutoML toggle, time budget
 - `README.md` — v1.2 badge, features, roadmap
-- `AGENTS.md` — v1.2 status, algorithm table
 - `CONTRIBUTING.md` — Expanded with credits, workflow
 - `.github/workflows/ci.yml` — Full CI pipeline
 - `docker-compose.prod.yml` — Added new env vars

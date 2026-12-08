@@ -1,11 +1,14 @@
 "use client";
 
 import * as React from "react";
+import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 
 interface TabsContextValue {
   activeTab: string;
   setActiveTab: (value: string) => void;
+  /** Unique per Tabs, so the sliding thumb never jumps between tab lists. */
+  layoutId: string;
 }
 
 const TabsContext = React.createContext<TabsContextValue | null>(null);
@@ -44,27 +47,63 @@ function Tabs({
     [isControlled, onValueChange]
   );
 
+  const layoutId = `tabs-${React.useId()}`;
+
   return (
-    <TabsContext.Provider value={{ activeTab, setActiveTab }}>
+    <TabsContext.Provider value={{ activeTab, setActiveTab, layoutId }}>
       <div className={className}>{children}</div>
     </TabsContext.Provider>
   );
 }
 
+/**
+ * The segmented bar. When the choices don't fit it scrolls sideways, and the
+ * edge that hides more choices fades out so the overflow is visible.
+ */
 const TabsList = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
->(({ className, ...props }, ref) => (
-  <div
-    ref={ref}
-    role="tablist"
-    className={cn(
-      "inline-flex h-10 items-center justify-center rounded-lg bg-muted p-1 text-muted-foreground",
-      className
-    )}
-    {...props}
-  />
-));
+>(({ className, style, ...props }, ref) => {
+  const inner = React.useRef<HTMLDivElement | null>(null);
+  const [edges, setEdges] = React.useState({ left: false, right: false });
+  const measure = React.useCallback(() => {
+    const el = inner.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+  }, []);
+  React.useEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure]);
+  const fade = 24;
+  const mask =
+    edges.left || edges.right
+      ? `linear-gradient(to right, ${edges.left ? "transparent" : "#000"} 0, #000 ${edges.left ? fade : 0}px, #000 calc(100% - ${edges.right ? fade : 0}px), ${edges.right ? "transparent" : "#000"} 100%)`
+      : undefined;
+  return (
+    <div
+      ref={(node) => {
+        inner.current = node;
+        if (typeof ref === "function") ref(node);
+        else if (ref) ref.current = node;
+      }}
+      role="tablist"
+      onScroll={measure}
+      className={cn(
+        "inline-flex h-9 max-w-full items-center justify-start overflow-x-auto scrollbar-none rounded-[10px] bg-fill p-[3px] text-muted-foreground",
+        className
+      )}
+      style={{ ...style, maskImage: mask, WebkitMaskImage: mask }}
+      {...props}
+    />
+  );
+});
 TabsList.displayName = "TabsList";
 
 interface TabsTriggerProps
@@ -73,8 +112,8 @@ interface TabsTriggerProps
 }
 
 const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
-  ({ className, value, ...props }, ref) => {
-    const { activeTab, setActiveTab } = useTabsContext();
+  ({ className, value, children, ...props }, ref) => {
+    const { activeTab, setActiveTab, layoutId } = useTabsContext();
     const isActive = activeTab === value;
     return (
       <button
@@ -82,16 +121,30 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
         type="button"
         role="tab"
         aria-selected={isActive}
-        onClick={() => setActiveTab(value)}
+        data-tab={value}
+        onClick={(e) => {
+          setActiveTab(value);
+          e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+        }}
         className={cn(
-          "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-smooth",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+          "relative inline-flex h-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 text-[13px] font-medium transition-colors duration-150",
+          "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
           "disabled:pointer-events-none disabled:opacity-40",
-          isActive && "bg-background text-foreground shadow-sm",
+          isActive ? "text-foreground" : "hover:text-foreground",
           className
         )}
         {...props}
-      />
+      >
+        {isActive && (
+          <motion.span
+            layoutId={layoutId}
+            aria-hidden="true"
+            className="absolute inset-0 rounded-[8px] bg-card shadow-[0_1px_3px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.04)] dark:bg-[#636366]"
+            transition={{ type: "spring", stiffness: 500, damping: 35 }}
+          />
+        )}
+        <span className="relative z-10 inline-flex items-center gap-1.5">{children}</span>
+      </button>
     );
   }
 );
@@ -105,15 +158,16 @@ const TabsContent = React.forwardRef<HTMLDivElement, TabsContentProps>(
   ({ className, value, ...props }, ref) => {
     const { activeTab } = useTabsContext();
     if (activeTab !== value) return null;
+    // Enter only (no exit wait), so switching is instant to tests and screen readers.
     return (
-      <div
+      <motion.div
         ref={ref}
         role="tabpanel"
-        className={cn(
-          "mt-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-          className
-        )}
-        {...props}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", stiffness: 260, damping: 30 }}
+        className={cn("mt-4 focus-visible:outline-none", className)}
+        {...(props as React.ComponentProps<typeof motion.div>)}
       />
     );
   }

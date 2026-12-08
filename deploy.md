@@ -2,9 +2,75 @@
 
 ## Overview
 
-Graphifai can be deployed to multiple cloud platforms. This guide covers Railway, Render, and Fly.io.
+Graphifai can be deployed to multiple cloud platforms. This guide covers a free hosted test deployment on Vercel + Supabase, then Railway, Render, and Fly.io.
 
 **Recommended:** Railway (zero-config deploys, built-in PostgreSQL/Redis, generous free tier).
+
+---
+
+## Hosted test deployment: Vercel + Supabase (free plans)
+
+For a small group of testers. Nothing runs while nobody uses it: every part scales to zero.
+Local development and Docker are unchanged; the app switches by itself when `VERCEL=1` (Vercel
+sets it in every build and function).
+
+| Part | Local / Docker | Hosted |
+|------|----------------|--------|
+| Web | `pnpm dev` | Vercel project `graphifai-web` (from `frontend/`) |
+| API | uvicorn | Vercel project `graphifai-api` (Python function, `app/main.py`) |
+| Jobs | Celery + Redis | Vercel Queue topic `graphifai-jobs` → `app/vercel_worker.py` (queue-triggered function) |
+| Database | Postgres 18 | Supabase Postgres (transaction pooler, no client pool, no statement cache) |
+| Files | MinIO | Supabase Storage, private bucket `graphifai` (REST, service-role key) |
+| Schedules, watchdog | Celery Beat | off (nothing may run while idle) |
+| MLflow | on | off (`app/services/tracking.py` records nothing) |
+| Pretrained networks | on | off (torch isn't installed) |
+
+**Limits of the free plans.** A function stops at 300 s, so each job runs in a child process with
+`JOB_TIME_LIMIT` (270 s) and is marked failed if it overruns. Training budgets are lowered to
+`HOSTED_TRAIN_BUDGET` (120 s), competition runs to `HOSTED_COMPETITION_BUDGET` (150 s) and 5 folds;
+`GET /api/v1/platform` tells the pages. Jobs run one at a time (an instance has one CPU). A
+request may carry 4.5 MB, so the browser uploads files straight to Supabase Storage with a signed
+URL (`POST …/datasets/upload-url`, then the upload endpoints take `upload_key`), up to 50 MB a file.
+Vercel Hobby includes about 4 hours of CPU a month; one training or competition run uses 2–5
+minutes, so plan on roughly 60–80 jobs a month across every tester. Supabase pauses a free
+project after a week without use (open the dashboard to resume it).
+
+**Sign-up is by invitation**: only emails listed in `ALLOWED_SIGNUP_EMAILS` (comma-separated, an
+`@domain` entry allows a whole domain) or invited to a workspace can register.
+
+### Set up once
+
+1. Create two Vercel projects, `graphifai-api` and `graphifai-web` (`deploy/vercel/deploy.sh`
+   creates and links them on the first run).
+2. Add Supabase to `graphifai-api` from the Vercel Marketplace (Storage → Supabase), in a US-East
+   region next to the functions (`iad1`). It injects `POSTGRES_URL`, `SUPABASE_URL`,
+   `SUPABASE_SERVICE_ROLE_KEY` and others; the API uses only those three.
+3. Set the API's own variables (Production), without pasting secrets anywhere else:
+   ```bash
+   cd deploy/vercel/.build/api   # after a first `deploy.sh api`, or any folder linked to graphifai-api
+   openssl rand -hex 32 | vercel env add JWT_SECRET production
+   vercel env add FRONTEND_URL production            # https://graphifai-web.vercel.app
+   vercel env add ALLOWED_SIGNUP_EMAILS production   # you@example.com,friend@example.org
+   ```
+   `JWT_SECRET` signs logins and seals saved API keys: the API refuses to start without one, and
+   changing it later signs everyone out and makes saved AI / Kaggle keys unreadable.
+   Optional: `LLM_API_KEY` (AI summaries and chat; without it a mock is used).
+4. Set the web project's API address: `vercel env add NEXT_PUBLIC_API_URL production` in
+   `frontend/` → `https://graphifai-api.vercel.app/api/v1`.
+
+### Deploy
+
+```bash
+deploy/vercel/deploy.sh api
+deploy/vercel/deploy.sh web
+```
+
+The API build runs `scripts/hosted_setup.py`: it creates every table on an empty database
+(`create_all` + `alembic stamp head`; later builds run `alembic upgrade head`), turns on Row Level
+Security for every table in `public` with no policies (so Supabase's public Data API sees
+nothing; the app connects as the table owner), and creates the private storage bucket.
+`deploy/vercel/api/pyproject.toml` lists the API's packages (pinned to the local versions, without
+torch, MLflow and test tools); keep it in step with `backend/requirements.txt`.
 
 ---
 
@@ -88,6 +154,15 @@ Create a second Railway service for the Celery worker:
 
 **Note:** Mount the same `MLFLOW_DATA_DIR` volume across both services if using SQLite MLflow backend.
 
+### Celery Beat (pipeline schedules)
+
+Scheduled retraining, batch predictions and drift checks need **one** Celery Beat process next to the worker
+(never two: each would queue the same check, though `run_due_schedules` claims each run so it still executes once):
+
+```
+celery -A app.tasks.celery_app beat -l info
+```
+
 ---
 
 ## Option 2: Render
@@ -126,6 +201,8 @@ Use Redis Cloud (free 30 MB tier) or Render's Redis:
 
 Create a **Cron Job** or a second **Web Service** with:
 - **Start Command:** `celery -A app.tasks.celery_app worker -l info -c 2`
+
+A second Background Worker runs the schedules: `celery -A app.tasks.celery_app beat -l info` (one instance).
 
 ### Custom Domain
 
@@ -216,6 +293,8 @@ Set the start command in the dashboard:
 ```
 celery -A app.tasks.celery_app worker -l info -c 2
 ```
+
+Run one more machine (or process group) with `celery -A app.tasks.celery_app beat -l info` for the pipeline schedules.
 
 ---
 

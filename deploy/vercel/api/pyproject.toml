@@ -1,0 +1,66 @@
+# The Graphifai API on Vercel (hosted test deployment). deploy/vercel/deploy.sh copies backend/app
+# next to this file and deploys the folder as its own Vercel project. Versions match the local
+# backend/.venv; the local install (backend/requirements.txt) is unchanged. Left out here: torch,
+# torchvision and transformers (pretrained networks are off), MLflow (app/services/tracking.py
+# records nothing without it), test tools. xgboost-cpu is XGBoost without the CUDA libraries.
+[project]
+name = "graphifai-api"
+version = "1.7.0"
+requires-python = "==3.13.*"
+dependencies = [
+  "aioboto3==15.5.0",
+  "aiofiles==25.1.0",
+  "alembic==1.18.5",
+  "asyncpg==0.31.0",
+  "bcrypt==4.0.1",
+  "bleach==6.4.0",
+  "boto3==1.40.61",
+  "cachetools==7.1.5",
+  "celery==5.6.3",
+  "cloudpickle==3.1.2",
+  "croniter==6.2.4",
+  "cryptography==48.0.1",
+  "email-validator==2.3.0",
+  "fastapi==0.139.2",
+  "FLAML==2.6.0",
+  "httpx==0.28.1",
+  "joblib==1.5.3",
+  "kagglesdk==0.1.39",
+  "langfuse==4.14.1",
+  "lightgbm==4.7.0",
+  "MarkupSafe==3.0.3",
+  "matplotlib==3.10.0",
+  "numpy==2.3.5",
+  "openai==2.48.0",
+  "openpyxl==3.1.5",
+  "optuna==4.9.0",
+  "orjson==3.11.9",
+  "pandas==2.3.3",
+  "passlib==1.7.4",
+  "pillow==12.3.0",
+  "psycopg2-binary==2.9.12",
+  "pydantic==2.13.4",
+  "pydantic-settings==2.14.2",
+  "python-dateutil==2.9.0.post0",
+  "python-jose==3.5.0",
+  "python-multipart==0.0.32",
+  "python-pptx==1.0.2",
+  "pytz==2026.2",
+  "redis==8.0.1",
+  "requests==2.34.2",
+  "scikit-learn==1.9.0",
+  "scipy==1.16.3",
+  "sentry-sdk==2.66.1",
+  "shap==0.52.0",
+  "slowapi==0.1.10",
+  "SQLAlchemy==2.0.51",
+  "statsmodels==0.14.6",
+  "tenacity==9.1.4",
+  "threadpoolctl==3.6.0",
+  "vercel==0.13.4",
+  "xgboost-cpu==3.4.1",
+]
+
+# The queue worker: Vercel builds app/vercel_worker.py into a private queue-triggered function.
+[[tool.vercel.subscribers]]
+entrypoint = "app.vercel_worker"

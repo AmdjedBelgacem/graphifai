@@ -1,7 +1,9 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { motion } from "motion/react";
+import { valueEase } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { Group } from "@/components/workbench";
 
 interface Feature {
   name: string;
@@ -9,178 +11,103 @@ interface Feature {
 }
 
 interface FeatureImportanceChartProps {
-  title?: string;
-  subtitle?: string;
+  /** Accessible name of the list (the visible title belongs to the surrounding Section). */
+  label?: string;
   features: Feature[];
   maxItems?: number;
+  /** Bare list for the inspector (fixed ~270 px wide): no box, narrower label column. */
+  compact?: boolean;
   className?: string;
 }
 
+/**
+ * What drives the model. All-positive importances (the usual mean |SHAP|) are one
+ * blue series with no legend; signed values diverge from a centre line, red for
+ * raises and blue for lowers, with a legend (colour is never the only cue:
+ * every bar also prints its signed value).
+ */
 export function FeatureImportanceChart({
-  title = "Global Feature Importance",
-  subtitle = "SHAP value contribution by feature",
+  label = "What drives the model",
   features,
   maxItems = 8,
+  compact,
   className,
 }: FeatureImportanceChartProps) {
-  const sorted = [...features]
-    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
-    .slice(0, maxItems);
+  const sorted = [...features].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, maxItems);
+  const maxAbs = Math.max(...sorted.map((f) => Math.abs(f.value)), 1e-9);
+  const signed = sorted.some((f) => f.value < 0);
 
-  const maxAbs = Math.max(...sorted.map((f) => Math.abs(f.value)), 0.001);
-  const barHeight = 36;
-  const labelWidth = 160;
-  const valueLabelWidth = 50;
-  const chartWidth = 320;
-  const totalHeight = sorted.length * barHeight + 10;
-  const centerX = labelWidth + chartWidth / 2;
-  const barRadius = 4;
-
-  function getBarPath(
-    value: number,
-    y: number,
-  ): string {
-    const absVal = Math.abs(value);
-    const halfWidth = (absVal / maxAbs) * (chartWidth / 2);
-    const h = 20;
-    const ty = y + (barHeight - h) / 2;
-
-    if (value >= 0) {
-      const x1 = centerX;
-      const x2 = centerX + halfWidth;
-      return `M${x1},${ty} L${x2 - barRadius},${ty} Q${x2},${ty} ${x2},${ty + barRadius} L${x2},${ty + h - barRadius} Q${x2},${ty + h} ${x2 - barRadius},${ty + h} L${x1},${ty + h} Z`;
-    } else {
-      const x1 = centerX;
-      const x2 = centerX - halfWidth;
-      return `M${x1},${ty} L${x2 + barRadius},${ty} Q${x2},${ty} ${x2},${ty + barRadius} L${x2},${ty + h - barRadius} Q${x2},${ty + h} ${x2 + barRadius},${ty + h} L${x1},${ty + h} Z`;
-    }
-  }
-
-  return (
-    <Card className={cn("border border-border/60", className)}>
-      <CardHeader className="pb-1">
-        <CardTitle className="text-sm font-semibold">{title}</CardTitle>
-        <p className="text-xs text-muted-foreground">{subtitle}</p>
-        <div className="flex items-center gap-4 pt-1">
-          <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-rose-500" />
-            <span className="text-[10px] text-muted-foreground">Positive</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" />
-            <span className="text-[10px] text-muted-foreground">Negative</span>
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent>
-        {sorted.length > 0 ? (
-          <div className="overflow-x-auto">
-            <svg
-              width={labelWidth + chartWidth + valueLabelWidth}
-              height={totalHeight}
-              className="w-full"
-              role="img"
-              aria-label={title}
-            >
-              {/* Center axis line */}
-              <line
-                x1={centerX}
-                y1={0}
-                x2={centerX}
-                y2={totalHeight}
-                stroke="hsl(var(--border))"
-                strokeWidth={1}
-                strokeDasharray="3,3"
+  const list = sorted.length > 0 ? (
+    <ul className={compact ? "space-y-2" : "space-y-2.5"} aria-label={label}>
+      {sorted.map((f, i) => {
+        const frac = Math.abs(f.value) / maxAbs;
+        const color = !signed ? "var(--viz-series-1)" : f.value >= 0 ? "var(--viz-div-neg)" : "var(--viz-div-pos)";
+        const name = f.name.replace(/_/g, " ");
+        const val = `${signed && f.value >= 0 ? "+" : ""}${f.value.toFixed(3)}`;
+        return (
+          <li
+            key={f.name}
+            className={cn(
+              "grid items-center gap-3",
+              compact ? "grid-cols-[minmax(0,6rem)_minmax(0,1fr)_3rem] gap-2" : "grid-cols-[minmax(0,7rem)_minmax(0,1fr)_3.5rem] @xl:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_3.5rem]"
+            )}
+          >
+            <span className={cn("truncate text-foreground", compact ? "text-subhead" : "text-callout")} title={name}>
+              {name}
+            </span>
+            <span className={cn("relative", compact ? "h-4" : "h-5")}>
+              {signed && <span className="absolute inset-y-0 left-1/2 w-px bg-[var(--viz-grid)]" aria-hidden="true" />}
+              <motion.span
+                className="absolute inset-y-[3px] rounded-[4px]"
+                style={{
+                  background: color,
+                  width: `${frac * (signed ? 50 : 100)}%`,
+                  ...(!signed
+                    ? { left: 0, transformOrigin: "left" }
+                    : f.value >= 0
+                      ? { left: "50%", transformOrigin: "left" }
+                      : { right: "50%", transformOrigin: "right" }),
+                }}
+                initial={{ scaleX: 0 }}
+                whileInView={{ scaleX: 1 }}
+                viewport={{ once: true }}
+                transition={{ ...valueEase, delay: i * 0.04 }}
               />
+            </span>
+            <span className="text-right text-subhead tabular-nums text-muted-foreground">{val}</span>
+          </li>
+        );
+      })}
+    </ul>
+  ) : (
+    <p className={cn("text-muted-foreground", compact ? "text-subhead" : "py-8 text-center text-callout")}>No feature importance yet.</p>
+  );
 
-              {/* Axis labels at center */}
-              <text
-                x={centerX - chartWidth / 4}
-                y={totalHeight - 2}
-                textAnchor="middle"
-                className="fill-muted-foreground"
-                fontSize={9}
-              >
-                {(-maxAbs / 2).toFixed(2)}
-              </text>
-              <text
-                x={centerX}
-                y={totalHeight - 2}
-                textAnchor="middle"
-                className="fill-muted-foreground"
-                fontSize={9}
-              >
-                0
-              </text>
-              <text
-                x={centerX + chartWidth / 4}
-                y={totalHeight - 2}
-                textAnchor="middle"
-                className="fill-muted-foreground"
-                fontSize={9}
-              >
-                {(maxAbs / 2).toFixed(2)}
-              </text>
+  const legend = signed && (
+    <div className="mb-3 flex items-center gap-3 text-subhead text-muted-foreground" aria-hidden="true">
+      <span className="flex items-center gap-1.5">
+        <span className="h-2.5 w-2.5 rounded-sm" style={{ background: "var(--viz-div-neg)" }} />
+        Raises
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-2.5 w-2.5 rounded-sm" style={{ background: "var(--viz-div-pos)" }} />
+        Lowers
+      </span>
+    </div>
+  );
 
-              {sorted.map((feature, i) => {
-                const y = i * barHeight;
-                const isPositive = feature.value >= 0;
-                const fill = isPositive ? "#f43f5e" : "#0ea5e9";
-
-                return (
-                  <g key={feature.name}>
-                    {/* Feature label */}
-                    <text
-                      x={labelWidth - 8}
-                      y={y + barHeight / 2 + 1}
-                      textAnchor="end"
-                      dominantBaseline="middle"
-                      className="fill-foreground"
-                      fontSize={12}
-                    >
-                      {feature.name.replace(/_/g, " ")}
-                    </text>
-
-                    {/* Bar */}
-                    <path
-                      d={getBarPath(feature.value, y)}
-                      fill={fill}
-                      opacity={0.9}
-                    />
-
-                    {/* Value label */}
-                    <text
-                      x={
-                        isPositive
-                          ? centerX +
-                            (Math.abs(feature.value) / maxAbs) *
-                              (chartWidth / 2) +
-                            6
-                          : centerX -
-                            (Math.abs(feature.value) / maxAbs) *
-                              (chartWidth / 2) -
-                            6
-                      }
-                      y={y + barHeight / 2 + 1}
-                      textAnchor={isPositive ? "start" : "end"}
-                      dominantBaseline="middle"
-                      className="fill-muted-foreground"
-                      fontSize={10}
-                    >
-                      {feature.value >= 0 ? "+" : ""}
-                      {feature.value.toFixed(3)}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-        ) : (
-          <p className="py-8 text-center text-sm text-muted-foreground">
-            No feature importance data available.
-          </p>
-        )}
-      </CardContent>
-    </Card>
+  if (compact) {
+    return (
+      <div className={className}>
+        {legend}
+        {list}
+      </div>
+    );
+  }
+  return (
+    <Group padded className={className}>
+      {legend}
+      {list}
+    </Group>
   );
 }

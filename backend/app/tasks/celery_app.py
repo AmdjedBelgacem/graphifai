@@ -12,6 +12,10 @@ celery_app = Celery(
         "app.tasks.analysis",
         "app.tasks.training",
         "app.tasks.prediction",
+        "app.tasks.schedules",
+        "app.tasks.competition",
+        "app.tasks.kaggle",
+        "app.tasks.watchdog",
     ],
 )
 
@@ -39,3 +43,11 @@ celery_app.conf.update(
     task_default_queue="default",
     result_expires=86400,
 )
+
+# Celery Beat (run `celery -A app.tasks.celery_app beat`) checks the pipeline schedules every
+# minute; app/tasks/schedules.py claims each due one so it runs exactly once. It also fails runs
+# whose worker is gone (app/tasks/watchdog.py), since lost tasks are dropped (see above).
+celery_app.conf.beat_schedule = {
+    "run-due-schedules": {"task": "run_due_schedules", "schedule": 60.0},
+    "fail-lost-runs": {"task": "fail_lost_runs", "schedule": 60.0},
+}

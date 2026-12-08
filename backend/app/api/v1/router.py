@@ -3,7 +3,8 @@ from fastapi import APIRouter
 from app.api.v1 import (
     auth, workspaces, datasets, models, predictions, admin, api_keys, shap, serve,
     user_settings, storage, graphai, notifications, pipeline_schedules,
-    dataset_versions, training_progress,
+    dataset_versions, training_progress, statistics, recipes, monitoring, analysis_models,
+    competitions, kaggle, tutorial, platform,
 )
 
 api_router = APIRouter()
@@ -15,7 +16,20 @@ api_router.include_router(
     user_settings.router, prefix="/auth/me", tags=["User Settings"],
 )
 api_router.include_router(
+    kaggle.router, prefix="/auth/me/kaggle", tags=["Kaggle"],
+)
+api_router.include_router(
+    tutorial.me_router, prefix="/auth/me/tutorial", tags=["Tutorial"],
+)
+api_router.include_router(
     workspaces.router, prefix="/workspaces", tags=["Workspaces"],
+)
+api_router.include_router(
+    tutorial.router, prefix="/workspaces/{workspace_slug}/tutorial", tags=["Tutorial"],
+)
+api_router.include_router(  # before datasets: /datasets/recipe/... must not match /datasets/{dataset_id}
+    recipes.router, prefix="/workspaces/{workspace_slug}/datasets",
+    tags=["Data Preparation"],
 )
 api_router.include_router(
     datasets.router, prefix="/workspaces/{workspace_slug}/datasets",
@@ -30,8 +44,24 @@ api_router.include_router(
     tags=["Models"],
 )
 api_router.include_router(
+    monitoring.router, prefix="/workspaces/{workspace_slug}/models",
+    tags=["Monitoring & Deployment"],
+)
+api_router.include_router(
     shap.router, prefix="/workspaces/{workspace_slug}/models",
     tags=["SHAP Explanations"],
+)
+api_router.include_router(
+    statistics.router, prefix="/workspaces/{workspace_slug}/statistics",
+    tags=["Statistics"],
+)
+api_router.include_router(
+    analysis_models.router, prefix="/workspaces/{workspace_slug}/analysis-models",
+    tags=["Saved Segments & Anomaly Detectors"],
+)
+api_router.include_router(
+    competitions.router, prefix="/workspaces/{workspace_slug}/competitions",
+    tags=["Competition Mode"],
 )
 api_router.include_router(
     predictions.router, prefix="/workspaces/{workspace_slug}/predictions",
@@ -65,3 +95,4 @@ api_router.include_router(
 api_router.include_router(
     training_progress.router, tags=["Training Progress"],
 )
+api_router.include_router(platform.router)

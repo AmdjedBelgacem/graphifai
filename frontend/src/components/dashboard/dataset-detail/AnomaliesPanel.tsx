@@ -8,6 +8,9 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { AXIS, GRID, REFERENCE, SERIES, TOOLTIP, fmtNumber } from "./DatasetCharts";
 import { downloadFromApi } from "./download";
+import { Button } from "@/components/ui/button";
+import { Section, Group, Notice, NativeSelect, MetricStrip, Metric, EmptyState, Table, Th, Td } from "@/components/workbench";
+import { SaveAnalysis, SavedAnalyses } from "./AnalysisModels";
 
 /* Shape written by backend/app/services/segments.py (find_anomalies) */
 type Reason =
@@ -81,108 +84,107 @@ export function AnomaliesPanel({ slug, datasetId, datasetName }: { slug: string;
   const hist = (data?.histogram ?? []).map((b) => ({ ...b, mid: (b.start + b.end) / 2 }));
 
   return (
-    <div className="p-4 space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <ScanSearch className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        <label htmlFor="anom-share" className="text-[12px] font-medium">Flag</label>
-        <select id="anom-share" value={share} onChange={(e) => { setShare(e.target.value); setRun(true); }}
-          className="h-8 rounded-md border border-border bg-background px-2 text-[12px]">
-          {SHARES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-        </select>
-        {!run && (
-          <button onClick={() => setRun(true)} className="h-8 rounded-md border border-border px-3 text-[12px] font-medium hover:bg-muted">
-            Find unusual rows
-          </button>
-        )}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="space-y-1.5">
+          <span className="block text-subhead font-medium">Flag</span>
+          <NativeSelect id="anom-share" data-tour="unusual-share" value={share} className="w-48" onChange={(e) => { setShare(e.target.value); setRun(true); }}>
+            {SHARES.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+          </NativeSelect>
+        </label>
+        {!run && <Button variant="primary" size="sm" className="mb-1" onClick={() => setRun(true)} data-tour="unusual-run">Find unusual rows</Button>}
+        {isFetching && <Loader2 className="mb-2 h-4 w-4 animate-spin text-muted-foreground" />}
+        <div className="flex-1" />
         {data && (
-          <button onClick={download} disabled={downloading}
-            className="h-8 rounded-md border border-border px-3 text-[12px] font-medium hover:bg-muted inline-flex items-center gap-1.5">
-            {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-            All rows with scores (CSV)
-          </button>
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={download} disabled={downloading}>
+              {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+              Export CSV
+            </Button>
+            <SaveAnalysis slug={slug} datasetId={datasetId} kind="anomalies" params={{ share: share ? Number(share) : null }} />
+          </div>
         )}
-        {isFetching && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
       </div>
 
       {!run && (
-        <p className="text-[11px] text-muted-foreground max-w-2xl">
-          Scores how unusual each row is (isolation forest: rows that are quick to separate from the rest score
-          high) and says which values make the top rows stand out. This analyses this file only.
-        </p>
+        <Group>
+          <EmptyState icon={ScanSearch} title="Find rows that stand apart"
+            description="Scores how unusual each row is (isolation forest) and says which values make the top rows stand out." />
+        </Group>
       )}
-      {error && <p className="text-[11px] text-destructive">{(error as Error).message}</p>}
+      {error && <Notice tone="destructive">{(error as Error).message}</Notice>}
 
       {data && (
         <>
-          <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px]">
-            <span><span className="text-muted-foreground">Flagged:</span> <span className="font-medium">{data.flagged.toLocaleString()}</span> of {data.rows_total.toLocaleString()} rows ({data.flagged_pct}%)</span>
-            <span><span className="text-muted-foreground">Rule:</span> {data.rule}</span>
-            {data.sampled && <span className="text-muted-foreground">Fitted on {data.rows_fitted.toLocaleString()} rows, scored on all.</span>}
-          </div>
+          <MetricStrip className="@2xl:grid-cols-3" tour="unusual-metrics">
+            <Metric label="Flagged" value={data.flagged.toLocaleString()} detail={`${data.flagged_pct}% of ${data.rows_total.toLocaleString()} rows`} />
+            <Metric label="Cut-off" value={fmtNumber(data.threshold, 3)} detail={data.rule} />
+            <Metric label="Fitted on" value={data.rows_fitted.toLocaleString()} detail={data.sampled ? "a sample, scored on all rows" : "all rows"} />
+          </MetricStrip>
 
-          <div className="rounded-lg border border-border/30 bg-muted/10 p-3">
-            <p className="text-[11px] font-semibold">How unusual the rows are</p>
-            <p className="text-[10px] text-muted-foreground mb-1">Rows per score. Dashed line: the cut-off; rows to its right are flagged.</p>
-            <ResponsiveContainer width="100%" height={180}>
-              <BarChart data={hist} margin={{ top: 8, right: 12, bottom: 4, left: -12 }} barCategoryGap={1}>
-                <CartesianGrid stroke={GRID} strokeOpacity={0.4} vertical={false} />
-                <XAxis dataKey="mid" type="number" domain={["dataMin", "dataMax"]} tick={AXIS} tickFormatter={(v) => fmtNumber(v, 2)} />
-                <YAxis tick={AXIS} allowDecimals={false} />
-                <Tooltip {...TOOLTIP} formatter={(v: number) => [v.toLocaleString(), "Rows"]}
-                  labelFormatter={(_l, p) => p?.[0] ? `Score ${fmtNumber(p[0].payload.start, 3)}–${fmtNumber(p[0].payload.end, 3)}` : ""} />
-                <Bar dataKey="count" fill={SERIES} radius={[2, 2, 0, 0]} isAnimationActive={false} />
-                <ReferenceLine x={data.threshold} stroke={REFERENCE} strokeDasharray="4 4" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          <Section tour="unusual-chart" title="How unusual the rows are" description="Rows per score. Dashed line: the cut-off; rows to its right are flagged.">
+            <Group padded>
+              <ResponsiveContainer width="100%" height={180}>
+                <BarChart data={hist} margin={{ top: 8, right: 12, bottom: 4, left: -12 }} barCategoryGap={1}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis dataKey="mid" type="number" domain={["dataMin", "dataMax"]} tick={AXIS} tickFormatter={(v) => fmtNumber(v, 2)} />
+                  <YAxis tick={AXIS} allowDecimals={false} />
+                  <Tooltip {...TOOLTIP} formatter={(v: number) => [v.toLocaleString(), "Rows"]}
+                    labelFormatter={(_l, p) => p?.[0] ? `Score ${fmtNumber(p[0].payload.start, 3)}–${fmtNumber(p[0].payload.end, 3)}` : ""} />
+                  <Bar dataKey="count" fill={SERIES} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                  <ReferenceLine x={data.threshold} stroke={REFERENCE} strokeDasharray="4 4" />
+                </BarChart>
+              </ResponsiveContainer>
+            </Group>
+          </Section>
 
-          <div className="rounded-lg border border-border/30 bg-muted/10 p-3 overflow-x-auto">
-            <p className="text-[11px] font-semibold mb-1">Most unusual rows{data.top.length < data.flagged ? ` (top ${data.top.length})` : ""}</p>
+          <Section tour="unusual-rows" title={`Most unusual rows${data.top.length < data.flagged ? ` (top ${data.top.length})` : ""}`}
+            description="Row numbers count data rows from 1. Select a row for its values.">
             {data.top.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">No row passes the cut-off.</p>
+              <Group><EmptyState title="No row passes the cut-off" /></Group>
             ) : (
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="text-muted-foreground border-b border-border/40">
-                    <th className="text-left font-medium py-1 pr-3">Row</th>
-                    <th className="text-right font-medium py-1 pr-3">Score</th>
-                    <th className="text-left font-medium py-1">Why it stands out</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/20">
-                  {data.top.map((r) => (
-                    <Fragment key={r.row}>
-                      <tr className="cursor-pointer hover:bg-muted/30" onClick={() => setOpen(open === r.row ? null : r.row)}
-                        aria-expanded={open === r.row}>
-                        <td className="py-1 pr-3 font-mono tabular-nums">{r.row}</td>
-                        <td className="py-1 pr-3 text-right font-mono tabular-nums">{r.score.toFixed(3)}</td>
-                        <td className="py-1">{r.reasons.map(reasonText).join("; ")}</td>
-                      </tr>
-                      {open === r.row && (
-                        <tr>
-                          <td colSpan={3} className="pb-2 pt-0.5">
-                            <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[10px] text-muted-foreground">
-                              {Object.entries(r.values).map(([c, v]) => (
-                                <span key={c}><span className="font-medium text-foreground">{c}</span>: {v ?? "—"}</span>
-                              ))}
-                            </div>
-                          </td>
+              <Group>
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th className="w-16">Row</Th>
+                      <Th align="right" className="w-20">Score</Th>
+                      <Th>Why it stands out</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.top.map((r) => (
+                      <Fragment key={r.row}>
+                        <tr className="cursor-pointer hover:bg-fill/60" onClick={() => setOpen(open === r.row ? null : r.row)} aria-expanded={open === r.row}>
+                          <Td className="tabular-nums">{r.row}</Td>
+                          <Td align="right">{r.score.toFixed(3)}</Td>
+                          <Td>{r.reasons.map(reasonText).join("; ")}</Td>
                         </tr>
-                      )}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
+                        {open === r.row && (
+                          <tr>
+                            <td colSpan={3} className="bg-background/60 px-3 py-2.5 shadow-[inset_0_-0.5px_0_var(--separator)]">
+                              <div className="flex flex-wrap gap-x-5 gap-y-1 text-subhead text-muted-foreground">
+                                {Object.entries(r.values).map(([c, v]) => (
+                                  <span key={c}><span className="font-medium text-foreground">{c}</span> {v ?? "—"}</span>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </Table>
+              </Group>
             )}
-            <p className="text-[10px] text-muted-foreground mt-2">Row numbers count data rows from 1 (the header isn&apos;t counted). Click a row for its values.</p>
-          </div>
-
-          <p className="text-[10px] text-muted-foreground">
-            Used: {data.columns_used.join(", ")}.
-            {Object.keys(data.left_out).length > 0 && ` Left out: ${Object.entries(data.left_out).map(([c, r]) => `${c} (${r})`).join(", ")}.`}
-          </p>
+            <p className="text-subhead text-muted-foreground">
+              Used: {data.columns_used.join(", ")}.
+              {Object.keys(data.left_out).length > 0 && ` Left out: ${Object.entries(data.left_out).map(([c, r]) => `${c} (${r})`).join(", ")}.`}
+            </p>
+          </Section>
         </>
       )}
+      <SavedAnalyses slug={slug} kind="anomalies" />
     </div>
   );
 }

@@ -14,6 +14,7 @@ from app.models.base import Base, TimestampMixin
 class ScheduleType(str, PyEnum):
     TRAINING = "training"
     PREDICTION = "prediction"
+    DRIFT = "drift"
 
 
 class PipelineSchedule(TimestampMixin, Base):

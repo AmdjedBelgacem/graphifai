@@ -1,0 +1,5 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "buildCommand": "uv run --no-project --python 3.13 --with-requirements setup-requirements.txt python scripts/hosted_setup.py"
+}

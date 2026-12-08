@@ -34,6 +34,12 @@ FEATURES = ["income", "city", "tenure"]
 class FakeStorage:
     objects: dict[str, bytes] = {}
 
+    @staticmethod
+    def compute_hash(data: bytes) -> str:
+        import hashlib
+
+        return hashlib.sha256(data).hexdigest()
+
     async def upload(self, key, data, *args, **kwargs):
         self.objects[key] = bytes(data)
         return key

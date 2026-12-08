@@ -36,6 +36,9 @@ class User(TimestampMixin, Base):
     llm_model: Mapped[str | None] = mapped_column(String(256))
     # Multiple LLM provider configs: [{id, name, base_url, api_key, model, is_default}]
     llm_configs: Mapped[dict] = mapped_column(JSONB, default=list)
+    # Kaggle API credentials (app.services.kaggle.Credentials JSON), encrypted with app.core.secrets
+    kaggle_credentials: Mapped[str | None] = mapped_column(Text)
+    kaggle_username: Mapped[str | None] = mapped_column(String(64))
 
     memberships = relationship("Membership", back_populates="user", foreign_keys="Membership.user_id", cascade="all, delete-orphan")
     owned_workspaces = relationship("Workspace", back_populates="owner", foreign_keys="Workspace.owner_id")

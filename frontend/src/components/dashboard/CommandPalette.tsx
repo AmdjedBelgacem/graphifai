@@ -4,35 +4,44 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   Database,
-  BarChart3,
-  MessageSquare,
+  FlaskConical,
+  LineChart,
   Settings,
   Users,
-  GitCompare,
-  LayoutDashboard,
+  GitCompareArrows,
+  LayoutGrid,
   Upload,
   Search,
-  Zap,
+  Plus,
+  Sigma,
   Command,
+  UserCircle,
+  GraduationCap,
 } from "lucide-react";
+import { openTutorial } from "@/stores/tutorialStore";
 
 interface NavItem {
   label: string;
   path: string;
   icon: React.ElementType;
-  shortcut?: string;
+  /** An action instead of a page (the path is then unused). */
+  run?: () => void;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { label: "Workspace Overview", path: "", icon: LayoutDashboard },
-  { label: "Datasets", path: "/data", icon: Database, shortcut: "G D" },
-  { label: "Upload Dataset", path: "/data/upload", icon: Upload },
-  { label: "Models", path: "/models", icon: BarChart3, shortcut: "G M" },
-  { label: "Train Model", path: "/models/train", icon: Zap },
-  { label: "Predictions", path: "/predictions", icon: MessageSquare, shortcut: "G P" },
+  { label: "Overview", path: "/studio", icon: LayoutGrid },
+  { label: "Data", path: "/studio/data", icon: Database },
+  { label: "Upload data", path: "/studio/data/upload", icon: Upload },
+  { label: "Models", path: "/studio/models", icon: FlaskConical },
+  { label: "Train a model", path: "/studio/models/train", icon: Plus },
+  { label: "Predictions", path: "/studio/predictions", icon: LineChart },
+  { label: "New batch prediction", path: "/studio/predictions/new", icon: Plus },
+  { label: "Compare models", path: "/studio/compare", icon: GitCompareArrows },
+  { label: "Statistics", path: "/studio/statistics", icon: Sigma },
   { label: "Team", path: "/members", icon: Users },
-  { label: "Compare Models", path: "/compare", icon: GitCompare },
-  { label: "Settings", path: "/settings", icon: Settings, shortcut: "G S" },
+  { label: "Settings", path: "/settings", icon: Settings },
+  { label: "Your profile", path: "/settings/profile", icon: UserCircle },
+  { label: "Tutorial: guided tour of the app", path: "", icon: GraduationCap, run: openTutorial },
 ];
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -64,7 +73,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const handleSelect = useCallback(
     (item: NavItem) => {
       onClose();
-      router.push(`/w/${slug}${item.path}`);
+      if (item.run) item.run();
+      else router.push(`/w/${slug}${item.path}`);
     },
     [onClose, router, slug],
   );
@@ -88,25 +98,28 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh]" onClick={onClose}>
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-black/25 dark:bg-black/50" />
 
       {/* Dialog */}
       <div
-        className="relative w-full max-w-lg rounded-xl border border-border/40 bg-card shadow-2xl overflow-hidden animate-fade-in-up"
+        role="dialog"
+        aria-label="Go to"
+        data-tour="command-palette"
+        className="relative mx-4 w-full max-w-lg rounded-[18px] material-bar shadow-xl ring-1 ring-separator overflow-hidden animate-[dialog-in_.28s_cubic-bezier(.22,1,.36,1)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search */}
-        <div className="flex items-center gap-2.5 px-4 border-b border-border/20">
+        <div className="flex items-center gap-2.5 px-4 hairline-b">
           <Search className="h-4 w-4 text-muted-foreground/50 shrink-0" />
           <input
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search pages..."
-            className="flex-1 h-11 bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground/30 outline-none"
+            placeholder="Go to…"
+            className="flex-1 h-12 bg-transparent text-[15px] text-foreground placeholder:text-muted-foreground/70 outline-none"
           />
-          <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border border-border/30 bg-muted/40 px-1.5 py-0.5 text-[9px] text-muted-foreground/50 font-mono">
+          <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded-[5px] bg-fill px-1.5 py-0.5 text-[11px] text-muted-foreground font-sans">
             <Command className="h-2.5 w-2.5" />K
           </kbd>
         </div>
@@ -114,7 +127,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         {/* Results */}
         <div className="max-h-72 overflow-y-auto py-1.5">
           {filtered.length === 0 ? (
-            <p className="py-6 text-center text-[12px] text-muted-foreground/50">
+            <p className="py-8 text-center text-callout text-muted-foreground">
               No pages found
             </p>
           ) : (
@@ -128,16 +141,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                   className={`flex items-center gap-3 w-full text-left px-4 py-2.5 transition-colors ${
                     idx === selectedIdx
                       ? "bg-primary/10 text-foreground"
-                      : "text-muted-foreground hover:bg-muted/30 hover:text-foreground"
+                      : "text-foreground hover:bg-fill"
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="text-[12px] font-medium flex-1">{item.label}</span>
-                  {item.shortcut && (
-                    <kbd className="text-[8px] text-muted-foreground/30 font-mono tracking-wider">
-                      {item.shortcut}
-                    </kbd>
-                  )}
+                  <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span className="text-callout flex-1">{item.label}</span>
                 </button>
               );
             })

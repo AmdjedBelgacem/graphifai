@@ -359,7 +359,7 @@ export function TimezonePicker({ value, onChange }: TimezonePickerProps) {
             ) : (
               filteredGroups.map((group) => (
                 <div key={group.label}>
-                  <div className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                  <div className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">
                     {group.label}
                   </div>
                   {group.timezones.map((tz) => {

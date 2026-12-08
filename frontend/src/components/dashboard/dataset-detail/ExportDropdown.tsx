@@ -130,45 +130,44 @@ export function ExportDropdown({ slug, datasetId, datasetName }: ExportDropdownP
     <>
       <div ref={btnRef}>
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           onClick={handleToggle}
           disabled={isLoading}
-          className="h-8 text-[11px] px-3 gap-1"
         >
           {isLoading ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Download className="h-3.5 w-3.5" />
           )}
-          {isLoading ? "Exporting..." : "Export"}
+          {isLoading ? "Exporting…" : "Export"}
           {!isLoading && <ChevronDown className="h-3 w-3" />}
         </Button>
       </div>
 
       {open && menuPos && createPortal(
         <div
-          className="fixed z-[9999] w-56 rounded-lg border bg-popover p-1 shadow-lg"
+          className="material fixed z-[9999] max-h-[70dvh] w-64 overflow-y-auto rounded-[12px] p-1 shadow-xl ring-1 ring-separator"
           style={{ top: menuPos.top, right: menuPos.right }}
           onMouseDown={(e) => e.stopPropagation()}
         >
           {/* Notebook — direct action */}
           <button
-            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-accent transition-colors disabled:opacity-50"
+            className="flex w-full items-center gap-3 rounded-[8px] px-3 py-2 text-callout transition-colors hover:bg-fill disabled:opacity-50"
             onClick={() => handleExport("notebook")}
             disabled={isLoading}
           >
             <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
             <div className="text-left flex-1 min-w-0">
               <p className="font-medium">Exploration notebook</p>
-              <p className="text-[11px] text-muted-foreground truncate">Missing values, distributions, correlations .ipynb</p>
+              <p className="truncate text-subhead text-muted-foreground">Gaps, distributions, correlations (.ipynb)</p>
             </div>
           </button>
 
-          <div className="mx-2 my-1 border-t" />
+          <div className="mx-2 my-1 hairline-t" />
 
           {models.length === 0 ? (
-            <div className="px-3 py-4 text-center text-[11px] text-muted-foreground">
+            <div className="px-3 py-4 text-center text-subhead text-muted-foreground">
               Train a model first to enable<br />training notebook, Power BI &amp; presentation exports
             </div>
           ) : (
@@ -176,7 +175,7 @@ export function ExportDropdown({ slug, datasetId, datasetName }: ExportDropdownP
               const isExportingType = exporting?.type === type;
               return (
                 <div key={type}>
-                  <div className="flex items-center gap-2 px-3 py-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                  <div className="flex items-center gap-2 px-3 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground">
                     <Icon className="h-3 w-3" />
                     {label}
                   </div>
@@ -185,7 +184,7 @@ export function ExportDropdown({ slug, datasetId, datasetName }: ExportDropdownP
                     return (
                       <button
                         key={m.id}
-                        className="flex w-full items-center gap-3 rounded-md px-3 py-2 pl-8 text-sm hover:bg-accent transition-colors disabled:opacity-50"
+                        className="flex w-full items-center gap-3 rounded-[8px] px-3 py-1.5 pl-8 text-callout transition-colors hover:bg-fill disabled:opacity-50"
                         onClick={() => handleExport(type, m.id, m.name)}
                         disabled={isLoading}
                       >
@@ -195,8 +194,8 @@ export function ExportDropdown({ slug, datasetId, datasetName }: ExportDropdownP
                           <Download className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                         )}
                         <div className="text-left flex-1 min-w-0">
-                          <p className="truncate text-[12px]">{m.name}</p>
-                          <p className="text-[10px] text-muted-foreground truncate">{m.algorithm}</p>
+                          <p className="truncate">{m.name}</p>
+                          <p className="truncate text-subhead text-muted-foreground">{m.algorithm.replace(/_/g, " ")}</p>
                         </div>
                       </button>
                     );

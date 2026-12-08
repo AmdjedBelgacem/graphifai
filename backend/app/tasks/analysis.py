@@ -16,6 +16,10 @@ from app.services.profiling import DataProfiler, _hashable, clean_json
 from app.services.storage import StorageService
 from app.tasks.celery_app import celery_app
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 @celery_app.task(bind=True, name="analyze_dataset", max_retries=3, default_retry_delay=60)
 def analyze_dataset(self, dataset_id: str, user_id: str | None = None):
@@ -48,6 +52,12 @@ async def _run_analysis(dataset_id: str, user_id: str | None = None):
 
             profiler = DataProfiler()
             profile = profiler.profile(df)
+            try:
+                from app.services.quality import check as quality_check
+
+                profile["quality"] = clean_json(quality_check(df))
+            except Exception:
+                logger.warning("Data-quality check failed", exc_info=True)
 
             dataset.row_count = profile["row_count"]
             dataset.column_count = profile["column_count"]
@@ -60,22 +70,9 @@ async def _run_analysis(dataset_id: str, user_id: str | None = None):
 
             llm_kwargs: dict = {}
             if user_id:
-                user = await db.get(User, uuid.UUID(user_id))
-                if user:
-                    # Try default config from llm_configs list first
-                    configs = user.llm_configs if isinstance(user.llm_configs, list) else []
-                    default_cfg = next((c for c in configs if c.get("is_default")), None)
-                    if default_cfg:
-                        llm_kwargs["api_key"] = default_cfg["api_key"]
-                        llm_kwargs["base_url"] = default_cfg["base_url"]
-                        llm_kwargs["model"] = default_cfg["model"]
-                    elif user.llm_api_key:
-                        # Fallback to legacy single fields
-                        llm_kwargs["api_key"] = user.llm_api_key
-                        if user.llm_base_url:
-                            llm_kwargs["base_url"] = user.llm_base_url
-                        if user.llm_model:
-                            llm_kwargs["model"] = user.llm_model
+                from app.services.llm import user_llm_kwargs
+
+                llm_kwargs = user_llm_kwargs(await db.get(User, uuid.UUID(user_id)))
             llm = LLMService(**llm_kwargs)
             preview_csv = df.head(20).to_csv()
             ai_summary = await llm.generate_dataset_summary(preview_csv, profile, clean_report)

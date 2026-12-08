@@ -1,11 +1,17 @@
 @import "tailwindcss";
 
+/* `dark:` follows the theme toggle (the .dark class on <html>), not the OS. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* ═══════════════════════════════════════════════════════════════
-   Graphifai Design System — Apple-inspired minimal aesthetic
+   Graphifai design language — Apple Human Interface Guidelines
+   Clarity, deference, depth: content first, one accent (blue) for
+   action, translucent chrome, system type, 44-pt targets.
+   Colour tokens are HSL triplets used as hsl(var(--x)) / alpha.
    ═══════════════════════════════════════════════════════════════ */
 
 @theme {
-  /* ── Semantic Colors ── */
+  /* ── Semantic colours ── */
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
   --color-card: hsl(var(--card));
@@ -25,73 +31,125 @@
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
+  --color-link: hsl(var(--link));
 
-  /* ── Surface Colors (new) ── */
   --color-surface: hsl(var(--surface));
   --color-surface-hover: hsl(var(--surface-hover));
   --color-surface-active: hsl(var(--surface-active));
   --color-surface-elevated: hsl(var(--surface-elevated));
 
-  /* ── Status Colors ── */
+  /* ── Status (always paired with a word or icon) ── */
   --color-success: hsl(var(--success));
   --color-success-foreground: hsl(var(--success-foreground));
+  --color-success-wash: hsl(var(--success-wash));
   --color-warning: hsl(var(--warning));
   --color-warning-foreground: hsl(var(--warning-foreground));
+  --color-warning-wash: hsl(var(--warning-wash));
+  --color-destructive-wash: hsl(var(--destructive-wash));
   --color-info: hsl(var(--info));
   --color-info-foreground: hsl(var(--info-foreground));
 
+  /* ── Translucent fills (full colours with alpha, per theme) ── */
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--fill-strong);
+  --color-separator: var(--separator);
+  --color-chrome: var(--chrome);
+  --color-chip: hsl(var(--chip));
+  --color-chip-foreground: hsl(var(--chip-foreground));
+
   /* ── Sidebar ── */
-  --color-sidebar: hsl(var(--sidebar-background));
-  --color-sidebar-foreground: hsl(var(--sidebar-foreground));
-  --color-sidebar-primary: hsl(var(--sidebar-primary));
-  --color-sidebar-primary-foreground: hsl(var(--sidebar-primary-foreground));
-  --color-sidebar-accent: hsl(var(--sidebar-accent));
-  --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
-  --color-sidebar-border: hsl(var(--sidebar-border));
-  --color-sidebar-ring: hsl(var(--sidebar-ring));
+  --color-sidebar: var(--chrome);
+  --color-sidebar-foreground: hsl(var(--foreground));
+  --color-sidebar-primary: hsl(var(--primary));
+  --color-sidebar-primary-foreground: hsl(var(--primary-foreground));
+  --color-sidebar-accent: var(--fill);
+  --color-sidebar-accent-foreground: hsl(var(--foreground));
+  --color-sidebar-border: var(--separator);
+  --color-sidebar-ring: hsl(var(--ring));
 
-  /* ── Typography Scale ── */
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  /* ── Type: SF Pro, Inter as the web fallback ── */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-inter), "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, "JetBrains Mono", monospace;
 
-  /* ── Border Radius ── */
+  --text-large-title: 2.125rem;
+  --text-large-title--line-height: 2.5625rem;
+  --text-large-title--letter-spacing: -0.02em;
+  --text-large-title--font-weight: 700;
+  --text-title1: 1.75rem;
+  --text-title1--line-height: 2.125rem;
+  --text-title1--letter-spacing: -0.015em;
+  --text-title1--font-weight: 700;
+  --text-title2: 1.375rem;
+  --text-title2--line-height: 1.75rem;
+  --text-title2--letter-spacing: -0.01em;
+  --text-title2--font-weight: 600;
+  --text-headline: 1.0625rem;
+  --text-headline--line-height: 1.375rem;
+  --text-headline--font-weight: 600;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.375rem;
+  --text-footnote: 0.8125rem;
+  --text-footnote--line-height: 1.125rem;
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-hero: 3.5rem;
+  --text-hero--line-height: 3.75rem;
+  --text-hero--letter-spacing: -0.03em;
+  --text-hero--font-weight: 700;
+
+  /* ── Breakpoints. Workbench: phone < 768 (md) · rail 768–1279 · full sidebar ≥ 1280 (xl)
+        · list + main ≥ 1024 (lg) · docked inspector ≥ 1600 (insp). `wide` (1100) is legacy. ── */
+  --breakpoint-wide: 68.75rem;
+  --breakpoint-insp: 100rem;
+
+  /* ── Workbench type: pane title, section title, content (callout), subhead ── */
+  --text-pane-title: 1.375rem;
+  --text-pane-title--line-height: 1.75rem;
+  --text-pane-title--letter-spacing: -0.015em;
+  --text-pane-title--font-weight: 700;
+  --text-section: 0.9375rem;
+  --text-section--line-height: 1.25rem;
+  --text-section--font-weight: 600;
+  --text-callout: 0.875rem;
+  --text-callout--line-height: 1.25rem;
+  --text-subhead: 0.8125rem;
+  --text-subhead--line-height: 1.125rem;
+
+  /* ── Radii: 9 controls, 16–20 cards, pill buttons ── */
   --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
+  --radius-md: 0.5625rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
   --radius-2xl: 1.25rem;
   --radius-full: 9999px;
 
-  /* ── Shadows ── */
-  --shadow-xs: 0 1px 2px hsl(0 0% 0% / 0.04);
-  --shadow-sm: 0 1px 3px hsl(0 0% 0% / 0.06), 0 1px 2px hsl(0 0% 0% / 0.04);
-  --shadow-md: 0 4px 6px -1px hsl(0 0% 0% / 0.07), 0 2px 4px -2px hsl(0 0% 0% / 0.05);
-  --shadow-lg: 0 10px 15px -3px hsl(0 0% 0% / 0.08), 0 4px 6px -4px hsl(0 0% 0% / 0.04);
-  --shadow-xl: 0 20px 25px -5px hsl(0 0% 0% / 0.1), 0 8px 10px -6px hsl(0 0% 0% / 0.06);
-  --shadow-glow: 0 0 20px hsl(var(--primary) / 0.15);
+  /* ── Depth ── */
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.02);
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.04);
+  --shadow-xl: 0 24px 64px rgb(0 0 0 / 0.14), 0 4px 12px rgb(0 0 0 / 0.06);
+  --shadow-glow: 0 0 0 4px hsl(var(--primary) / 0.15);
 
-  /* ── Animations ── */
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  /* ── Motion (CSS side; Framer Motion uses lib/motion.ts) ── */
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out-expo: cubic-bezier(0.87, 0, 0.13, 1);
-  --duration-fast: 120ms;
-  --duration-normal: 200ms;
-  --duration-slow: 350ms;
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+  --duration-slow: 450ms;
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   Light Theme — Clean, neutral, Apple-inspired
-   ═══════════════════════════════════════════════════════════════ */
-
 @layer base {
+  /* ═══ Light ═══ */
   :root {
-    /* Charts: one data series + a recessive reference line (validated, dataviz palette slot 1) */
+    color-scheme: light;
+    /* Charts (validated for colour-blind contrast in light and dark) */
     --viz-series-1: #257de0;
     --viz-reference: #8a8a8a;
-    /* Diverging (signed values): blue = positive, red = negative, gray = zero (dataviz palette) */
     --viz-div-pos: #257de0;
     --viz-div-neg: #ec4647;
     --viz-div-mid: #efefef;
-    /* Categorical slots (segments), fixed order; validated light + dark. */
     --viz-cat-1: #257de0;
     --viz-cat-2: #f47230;
     --viz-cat-3: #00b894;
@@ -100,61 +158,61 @@
     --viz-cat-6: #008a17;
     --viz-cat-7: #6a4ce2;
     --viz-cat-8: #ec4647;
-    --background: 0 0% 98%;
-    --foreground: 240 6% 10%;
+    --viz-grid: rgb(0 0 0 / 0.06);
 
+    --background: 240 11% 96%;          /* #F5F5F7 window */
+    --foreground: 240 3% 12%;           /* #1D1D1F label */
     --card: 0 0% 100%;
-    --card-foreground: 240 6% 10%;
-
+    --card-foreground: 240 3% 12%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 6% 10%;
+    --popover-foreground: 240 3% 12%;
 
-    --primary: 240 6% 10%;
+    --primary: 210 100% 45%;            /* #0071E3 accent */
     --primary-foreground: 0 0% 100%;
+    --link: 210 100% 40%;               /* #0066CC */
 
-    --secondary: 240 5% 96%;
-    --secondary-foreground: 240 4% 46%;
+    --secondary: 240 24% 96%;           /* #F2F2F7 */
+    --secondary-foreground: 240 3% 12%;
+    --muted: 240 24% 96%;
+    --muted-foreground: 240 2% 44%;     /* #6E6E73, 4.9:1 on white */
+    --accent: 240 24% 96%;
+    --accent-foreground: 240 3% 12%;
 
-    --muted: 240 5% 96%;
-    --muted-foreground: 240 4% 46%;
-
-    --accent: 240 5% 96%;
-    --accent-foreground: 240 6% 10%;
-
-    --destructive: 0 84% 60%;
+    --destructive: 354 100% 42%;        /* #D70015 */
     --destructive-foreground: 0 0% 100%;
+    --destructive-wash: 7 100% 97%;     /* #FFF0EE */
 
     --border: 240 6% 90%;
-    --input: 240 6% 90%;
-    --ring: 240 6% 10%;
+    --input: 240 4% 79%;                /* #C7C7CC */
+    --ring: 210 100% 45%;
 
     --surface: 0 0% 100%;
-    --surface-hover: 240 5% 96%;
-    --surface-active: 240 5% 93%;
+    --surface-hover: 240 24% 96%;
+    --surface-active: 240 11% 92%;
     --surface-elevated: 0 0% 100%;
 
-    --success: 142 76% 36%;
+    --success: 135 61% 30%;             /* #1E7A35 */
     --success-foreground: 0 0% 100%;
-    --warning: 38 92% 50%;
+    --success-wash: 135 50% 95%;
+    --warning: 16 100% 39%;             /* #C93400 */
     --warning-foreground: 0 0% 100%;
-    --info: 221 83% 53%;
+    --warning-wash: 30 100% 95%;
+    --info: 210 100% 45%;
     --info-foreground: 0 0% 100%;
 
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 4% 46%;
-    --sidebar-primary: 240 6% 10%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 5% 96%;
-    --sidebar-accent-foreground: 240 6% 10%;
-    --sidebar-border: 240 6% 90%;
-    --sidebar-ring: 240 6% 10%;
+    --chip: 240 24% 96%;
+    --chip-foreground: 240 2% 23%;      /* #3A3A3C */
+
+    --fill: rgb(0 0 0 / 0.06);
+    --fill-strong: rgb(0 0 0 / 0.09);
+    --separator: rgb(0 0 0 / 0.08);
+    --chrome: rgb(236 236 241 / 0.78);
+    --chrome-bar: rgb(250 250 252 / 0.82);
   }
 
-  /* ═══════════════════════════════════════════════════════════════
-     Dark Theme — Deep, sophisticated, high contrast
-     ═══════════════════════════════════════════════════════════════ */
-
+  /* ═══ Dark — Apple dark system steps, validated separately ═══ */
   .dark {
+    color-scheme: dark;
     --viz-series-1: #338ced;
     --viz-reference: #7a7a7a;
     --viz-div-pos: #338ced;
@@ -168,54 +226,56 @@
     --viz-cat-6: #0aac23;
     --viz-cat-7: #9887ef;
     --viz-cat-8: #eb6263;
-    --background: 240 6% 7%;
-    --foreground: 0 0% 95%;
+    --viz-grid: rgb(255 255 255 / 0.08);
 
-    --card: 240 5% 10%;
-    --card-foreground: 0 0% 95%;
+    --background: 240 3% 6%;            /* #0F0F10 window */
+    --foreground: 240 11% 96%;          /* #F5F5F7 */
+    --card: 240 3% 11%;                 /* #1C1C1E */
+    --card-foreground: 240 11% 96%;
+    --popover: 240 2% 15%;              /* #252527 */
+    --popover-foreground: 240 11% 96%;
 
-    --popover: 240 5% 10%;
-    --popover-foreground: 0 0% 95%;
+    --primary: 210 100% 52%;            /* #0A84FF */
+    --primary-foreground: 0 0% 100%;
+    --link: 210 100% 66%;               /* #52A8FF */
 
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 6% 7%;
+    --secondary: 240 2% 18%;            /* #2C2C2E */
+    --secondary-foreground: 240 11% 96%;
+    --muted: 240 2% 18%;
+    --muted-foreground: 240 2% 62%;     /* #98989D */
+    --accent: 240 2% 18%;
+    --accent-foreground: 240 11% 96%;
 
-    --secondary: 240 4% 14%;
-    --secondary-foreground: 0 0% 95%;
-
-    --muted: 240 4% 14%;
-    --muted-foreground: 240 5% 55%;
-
-    --accent: 240 4% 14%;
-    --accent-foreground: 0 0% 95%;
-
-    --destructive: 0 72% 51%;
+    --destructive: 3 100% 61%;          /* #FF453A */
     --destructive-foreground: 0 0% 100%;
+    --destructive-wash: 3 45% 16%;
 
-    --border: 240 4% 16%;
-    --input: 240 4% 16%;
-    --ring: 240 5% 55%;
+    --border: 240 2% 20%;
+    --input: 240 2% 26%;
+    --ring: 210 100% 52%;
 
-    --surface: 240 5% 12%;
-    --surface-hover: 240 4% 16%;
-    --surface-active: 240 4% 19%;
-    --surface-elevated: 240 5% 14%;
+    --surface: 240 3% 11%;
+    --surface-hover: 240 2% 16%;
+    --surface-active: 240 2% 20%;
+    --surface-elevated: 240 2% 15%;
 
-    --success: 142 76% 36%;
-    --success-foreground: 0 0% 100%;
-    --warning: 38 92% 50%;
-    --warning-foreground: 0 0% 100%;
-    --info: 221 83% 53%;
+    --success: 135 64% 50%;             /* #30D158 */
+    --success-foreground: 240 3% 6%;
+    --success-wash: 135 35% 14%;
+    --warning: 36 100% 52%;             /* #FF9F0A */
+    --warning-foreground: 240 3% 6%;
+    --warning-wash: 30 50% 14%;
+    --info: 210 100% 52%;
     --info-foreground: 0 0% 100%;
 
-    --sidebar-background: 240 6% 7%;
-    --sidebar-foreground: 240 5% 55%;
-    --sidebar-primary: 0 0% 98%;
-    --sidebar-primary-foreground: 240 6% 7%;
-    --sidebar-accent: 240 5% 14%;
-    --sidebar-accent-foreground: 0 0% 95%;
-    --sidebar-border: 240 4% 16%;
-    --sidebar-ring: 240 5% 55%;
+    --chip: 240 2% 18%;
+    --chip-foreground: 240 6% 82%;
+
+    --fill: rgb(255 255 255 / 0.08);
+    --fill-strong: rgb(255 255 255 / 0.12);
+    --separator: rgb(255 255 255 / 0.08);
+    --chrome: rgb(30 30 32 / 0.72);
+    --chrome-bar: rgb(22 22 24 / 0.8);
   }
 }
 
@@ -236,22 +296,32 @@
     text-rendering: optimizeLegibility;
   }
 
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+  }
+
   body {
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
     font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
   }
 
   ::selection {
-    background-color: hsl(var(--primary) / 0.15);
+    background-color: hsl(var(--primary) / 0.22);
     color: hsl(var(--foreground));
   }
 
-  /* ── Focus Ring ── */
+  /* ── Focus: a 3px blue ring, never removed ── */
   :focus-visible {
-    outline: 2px solid hsl(var(--ring));
-    outline-offset: 2px;
+    outline: 3px solid hsl(var(--ring) / 0.5);
+    outline-offset: 1px;
   }
+
+  /* Figures line up */
+  .tabular, td, th { font-variant-numeric: tabular-nums; }
+
+  h1, h2, h3 { letter-spacing: -0.01em; }
 
   /* ── Scrollbar (WebKit) ── */
   ::-webkit-scrollbar {
@@ -282,17 +352,32 @@
 
 @layer utilities {
   /* ── Glass Morphism ── */
-  .glass {
-    background: hsl(var(--card) / 0.8);
-    backdrop-filter: blur(12px) saturate(180%);
-    -webkit-backdrop-filter: blur(12px) saturate(180%);
+  /* Translucent chrome (sidebar, bars, sheets): Apple "material" */
+  .glass, .material {
+    background: var(--chrome);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
   }
 
-  .glass-strong {
-    background: hsl(var(--card) / 0.9);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
+  .glass-strong, .material-bar {
+    background: var(--chrome-bar);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
   }
+
+  /* Hairline separators */
+  .hairline-b { box-shadow: inset 0 -0.5px 0 var(--separator); }
+  .hairline-t { box-shadow: inset 0 0.5px 0 var(--separator); }
+
+  /* Clickable cards rise 3px with a softer shadow (CSS twin of HoverLift) */
+  .lift {
+    transition: transform var(--duration-slow) var(--ease-spring), box-shadow 300ms ease;
+  }
+  .lift:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
+  .press { transition: transform var(--duration-fast) ease; }
+  .press:active { transform: scale(0.97); }
+
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
 
   /* ── Subtle gradients ── */
   .gradient-subtle {
@@ -314,14 +399,13 @@
   /* ── Surface elevation ── */
   .surface {
     background-color: hsl(var(--surface));
-    border: 1px solid hsl(var(--border));
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-2xl);
+    box-shadow: var(--shadow-xs);
   }
 
   .surface-elevated {
     background-color: hsl(var(--surface-elevated));
-    border: 1px solid hsl(var(--border));
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-2xl);
     box-shadow: var(--shadow-md);
   }
 
@@ -366,132 +450,37 @@
    Component Styles
    ═══════════════════════════════════════════════════════════════ */
 
-/* ── What-If Slider ── */
+/* ── What-If Slider (Apple style: thin track, white knob) ── */
 .what-if-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
   border-radius: 2px;
-  background: hsl(var(--muted));
+  background: var(--fill-strong);
+  accent-color: hsl(var(--primary));
   outline: none;
 }
 .what-if-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  background: hsl(var(--foreground));
+  background: #fff;
   cursor: pointer;
-  border: 2px solid hsl(var(--background));
-  box-shadow: 0 1px 3px hsl(0 0% 0% / 0.15);
-  transition: box-shadow 0.15s ease;
+  border: 0;
+  box-shadow: 0 0.5px 4px rgb(0 0 0 / 0.12), 0 6px 13px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.04);
+  transition: transform var(--duration-fast) ease;
 }
-.what-if-slider::-webkit-slider-thumb:hover {
-  box-shadow: 0 0 0 4px hsl(var(--primary) / 0.12), 0 1px 3px hsl(0 0% 0% / 0.15);
-}
+.what-if-slider:active::-webkit-slider-thumb { transform: scale(1.08); }
 .what-if-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  background: hsl(var(--foreground));
+  background: #fff;
   cursor: pointer;
-  border: 2px solid hsl(var(--background));
-  box-shadow: 0 1px 3px hsl(0 0% 0% / 0.15);
-}
-
-/* ═══════════════════════════════════════════════════════════════
-   Responsive Layout Grid
-   ═══════════════════════════════════════════════════════════════ */
-
-/* ── Mobile-first defaults ── */
-.dashboard-sidebar-wrap { display: none; }
-.dashboard-topbar { display: flex; }
-.mobile-bottom-nav { display: block; }
-.mobile-topbar { display: flex; }
-.dashboard-content { padding-bottom: 5rem; width: 100%; box-sizing: border-box; }
-
-.stat-cards-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-}
-.dashboard-bottom-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-}
-.upload-layout-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-}
-.dataset-stats-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
-}
-.dataset-detail-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-}
-.train-page-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-}
-.whatif-layout-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-}
-.model-detail-stats-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-}
-.model-detail-two-col {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-}
-.batch-stats-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-}
-.members-header-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-.members-bottom-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-}
-
-/* ── Desktop breakpoint (768px+) ── */
-@media (min-width: 768px) {
-  .dashboard-sidebar-wrap { display: flex; }
-  .dashboard-topbar { display: none; }
-  .mobile-bottom-nav { display: none; }
-  .mobile-topbar { display: none; }
-  .dashboard-content { padding-bottom: 1.5rem; }
-
-  .stat-cards-grid { grid-template-columns: repeat(3, 1fr); }
-  .dashboard-bottom-grid { grid-template-columns: 2fr 3fr; }
-  .upload-layout-grid { grid-template-columns: 1fr 340px; }
-  .dataset-stats-grid { grid-template-columns: repeat(4, 1fr); }
-  .dataset-detail-grid { grid-template-columns: 1fr 340px; }
-  .train-page-grid { grid-template-columns: 1fr 340px; }
-  .whatif-layout-grid { grid-template-columns: 420px 1fr; }
-  .model-detail-stats-grid { grid-template-columns: repeat(3, 1fr); }
-  .model-detail-two-col { grid-template-columns: 3fr 2fr; }
-  .batch-stats-grid { grid-template-columns: repeat(4, 1fr); }
-  .members-header-grid { flex-direction: row; align-items: flex-start; justify-content: space-between; }
-  .members-bottom-grid { grid-template-columns: 2fr 1fr; }
+  border: 0;
+  box-shadow: 0 0.5px 4px rgb(0 0 0 / 0.12), 0 6px 13px rgb(0 0 0 / 0.12);
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -524,3 +513,16 @@
 }
 
 /* ── Overflow containment ── */
+
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.15s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.15s !important;
+  }
+  .lift:hover { transform: none; }
+}

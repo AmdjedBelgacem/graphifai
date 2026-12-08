@@ -2,6 +2,7 @@
 
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/workbench";
 import { AlertCircle, RefreshCw } from "lucide-react";
 
 export default function DashboardErrorWrapper({
@@ -20,6 +21,7 @@ export default function DashboardErrorWrapper({
   );
 }
 
+/* Renders inside the workbench shell's <main>, so it fills it like a main pane. */
 function DashboardErrorContent({
   error,
   reset,
@@ -28,24 +30,18 @@ function DashboardErrorContent({
   reset: () => void;
 }) {
   return (
-    <div className="flex items-center justify-center min-h-[60vh] p-6">
-      <div className="max-w-sm w-full space-y-6 text-center">
-        <div className="h-12 w-12 rounded-2xl bg-destructive/10 flex items-center justify-center mx-auto">
-          <AlertCircle className="h-6 w-6 text-destructive" />
-        </div>
-        <div className="space-y-2">
-          <h2 className="text-lg font-semibold text-foreground">
-            Something went wrong
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {error?.message || "An unexpected error occurred."}
-          </p>
-        </div>
-        <Button variant="outline" onClick={reset}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Try again
-        </Button>
-      </div>
+    <div className="flex h-full min-h-0 min-w-0 flex-1 items-center justify-center bg-card">
+      <EmptyState
+        icon={AlertCircle}
+        title="Something went wrong"
+        description={error?.message || "An unexpected error occurred."}
+        action={
+          <Button variant="secondary" onClick={reset}>
+            <RefreshCw className="h-4 w-4" />
+            Try again
+          </Button>
+        }
+      />
     </div>
   );
 }

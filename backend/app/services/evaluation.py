@@ -229,7 +229,7 @@ def cross_validate(pipeline, X: pd.DataFrame, y: pd.Series, task: str, folds: in
                    time_ordered: bool = False, seed: int = 42, n_classes: int | None = None) -> dict:
     """Fit one clone per fold; score each fold; keep out-of-fold predictions.
 
-    Returns ``{"folds", "metrics": {name: {"mean", "std", "values"}}, "oof_pred"}``
+    Returns ``{"folds", "metrics": {name: {"mean", "std", "values"}}, "oof_pred"[, "oof_proba"]}``
     (``oof_pred`` is NaN for rows never held out, e.g. the first time-ordered fold).
     """
     from sklearn.base import clone
@@ -242,6 +242,7 @@ def cross_validate(pipeline, X: pd.DataFrame, y: pd.Series, task: str, folds: in
 
     y_arr = np.asarray(y)
     oof = np.full(len(X), np.nan)
+    oof_proba = np.full((len(X), n_classes), np.nan) if (task == "classification" and n_classes) else None
     per_fold: list[dict] = []
     weights = (fit_params or {}).get("model__sample_weight")
     try:
@@ -257,6 +258,8 @@ def cross_validate(pipeline, X: pd.DataFrame, y: pd.Series, task: str, folds: in
                 proba = model.predict_proba(X.iloc[test_idx]) if hasattr(model, "predict_proba") else None
                 if proba is not None and n_classes and proba.shape[1] != n_classes:
                     proba = None  # a fold missed a class
+                if proba is not None and oof_proba is not None:
+                    oof_proba[test_idx] = proba
                 per_fold.append(classification_metrics(y_arr[test_idx], pred, proba, n_classes))
             else:
                 per_fold.append(regression_metrics(y_arr[test_idx], pred))
@@ -270,7 +273,10 @@ def cross_validate(pipeline, X: pd.DataFrame, y: pd.Series, task: str, folds: in
         values = [fold[name] for fold in per_fold if name in fold]
         if len(values) == len(per_fold):
             metrics[name] = {"mean": _f(np.mean(values)), "std": _f(np.std(values)), "values": values}
-    return {"folds": len(per_fold), "metrics": metrics, "oof_pred": oof}
+    out = {"folds": len(per_fold), "metrics": metrics, "oof_pred": oof}
+    if oof_proba is not None and np.isfinite(oof_proba).any():
+        out["oof_proba"] = oof_proba
+    return out
 
 
 def conformal_ranges(y_train, oof_pred: np.ndarray, y_test, test_pred) -> dict | None:
@@ -334,18 +340,22 @@ def baseline(task: str, y_train, y_test, n_classes: int | None = None) -> dict:
     return {"description": description, "metrics": metrics}
 
 
-def naive_baseline(y_test, naive_pred, y_train, horizon: int) -> dict:
-    """Forecasting baseline: repeat the value ``horizon`` steps earlier.
+def naive_baseline(y_test, naive_pred, y_train, horizon: int, season_lag: int | None = None) -> dict:
+    """Forecasting baseline: repeat the value ``horizon`` steps earlier, or (``season_lag``) the
+    value one whole season earlier when that was more accurate on the training rows.
 
     Beating the training average is easy on a trending series; beating the
-    last known value is what makes a forecast worth having.
+    last known value (or last season's) is what makes a forecast worth having.
     """
     pred = np.asarray(naive_pred, dtype=float)
     pred = np.where(np.isfinite(pred), pred, float(np.mean(y_train)))
-    return {
-        "description": f"Repeats the value {horizon} step{'s' if horizon != 1 else ''} earlier (naive forecast)",
-        "metrics": regression_metrics(y_test, pred),
-    }
+    if season_lag:
+        description = (f"Repeats the value one season ({season_lag} steps) earlier (seasonal naive forecast; "
+                       "more accurate than the plain naive one on the training rows)")
+    else:
+        description = f"Repeats the value {horizon} step{'s' if horizon != 1 else ''} earlier (naive forecast)"
+    return {"description": description, "metrics": regression_metrics(y_test, pred),
+            "kind": "seasonal_naive" if season_lag else "naive"}
 
 
 def compare_to_baseline(task: str, test: dict, base: dict) -> dict:

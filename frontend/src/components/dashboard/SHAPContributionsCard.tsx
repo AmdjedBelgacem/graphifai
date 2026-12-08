@@ -1,8 +1,5 @@
 "use client";
 
-import { Card, CardContent } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
-import { BarChart3 } from "lucide-react";
 import { memo } from "react";
 
 interface SHAPContribution {
@@ -10,74 +7,95 @@ interface SHAPContribution {
   value: number;
 }
 
-interface SHAPContributionsCardProps {
-  contributions: SHAPContribution[];
-  className?: string;
-}
-
-export const SHAPContributionsCard = memo(function SHAPContributionsCard({
+/**
+ * Contributions as bars narrow enough for the inspector.
+ * `signed` (per-prediction SHAP): diverging bars around a centre line, same colours as
+ * FeatureImportanceChart (raises = --viz-div-neg, lowers = --viz-div-pos).
+ * Unsigned (the model's mean |SHAP|): one-colour bars from the left, no direction.
+ */
+export const SHAPContributions = memo(function SHAPContributions({
   contributions,
-  className,
-}: SHAPContributionsCardProps) {
-  const sorted = [...contributions].sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+  limit = 12,
+  signed = true,
+}: {
+  contributions: SHAPContribution[];
+  limit?: number;
+  signed?: boolean;
+}) {
+  const sorted = [...contributions]
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+    .slice(0, limit);
   const maxAbs = Math.max(...sorted.map((c) => Math.abs(c.value)), 0.01);
 
   return (
-    <Card className={cn("border-border/60 bg-card/80", className)}>
-      <CardContent className="p-5">
-        <div className="flex items-center justify-between mb-5">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="h-5 w-5 text-primary" aria-hidden="true" />
-            <h3 className="text-[15px] font-bold text-foreground">
-              SHAP Feature Contributions
-            </h3>
-          </div>
-          <div className="flex items-center gap-4 text-[11px]">
-            <div className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-red-400" aria-hidden="true" />
-              <span className="text-muted-foreground">Pushes Risk Up</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" aria-hidden="true" />
-              <span className="text-muted-foreground">Pushes Risk Down</span>
-            </div>
-          </div>
+    <div className="space-y-3">
+      {signed && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-subhead text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <span
+              className="h-2.5 w-2.5 rounded-sm"
+              style={{ background: "var(--viz-div-neg)" }}
+              aria-hidden="true"
+            />
+            Raises it
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span
+              className="h-2.5 w-2.5 rounded-sm"
+              style={{ background: "var(--viz-div-pos)" }}
+              aria-hidden="true"
+            />
+            Lowers it
+          </span>
         </div>
-
-        <div className="space-y-4" role="list" aria-label="SHAP feature contributions">
-          {sorted.map((c) => {
-            const isPositive = c.value >= 0;
-            const barWidth = (Math.abs(c.value) / maxAbs) * 100;
-
-            return (
-              <div key={c.feature} className="flex items-center gap-4" role="listitem">
-                <span className="text-[13px] font-medium text-foreground w-32 truncate shrink-0">
-                  {c.feature}
-                </span>
-                <div className="flex-1 flex items-center">
-                  <div className="w-full relative h-5">
-                    <div
-                      className={cn(
-                        "absolute top-0 h-5 rounded-sm transition-all duration-500",
-                        isPositive ? "bg-red-400 left-1/2" : "bg-cyan-400 right-1/2",
-                      )}
-                      style={{ width: `${barWidth / 2}%` }}
-                    />
-                  </div>
-                </div>
-                <span
-                  className={cn(
-                    "text-[13px] font-bold tabular-nums w-14 text-right shrink-0",
-                    isPositive ? "text-red-400" : "text-cyan-400",
-                  )}
-                >
-                  {isPositive ? "+" : ""}{c.value.toFixed(2)}
+      )}
+      <ul className="space-y-2.5" aria-label="Feature contributions">
+        {sorted.map((c) => {
+          const isPositive = c.value >= 0;
+          const half = (Math.abs(c.value) / maxAbs) * 50;
+          return (
+            <li key={c.feature} className="space-y-1">
+              <div className="flex items-baseline justify-between gap-2 text-subhead">
+                <span className="min-w-0 truncate text-foreground">{c.feature}</span>
+                <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                  {signed && (isPositive ? "+" : "−")}
+                  {Math.abs(c.value).toFixed(3)}
                 </span>
               </div>
-            );
-          })}
-        </div>
-      </CardContent>
-    </Card>
+              <div className="relative h-1.5 rounded-full bg-fill">
+                {signed ? (
+                  <>
+                    <span
+                      className="absolute inset-y-[-2px] left-1/2 w-px bg-separator"
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="absolute inset-y-0 rounded-full transition-all duration-500"
+                      style={{
+                        width: `${half}%`,
+                        left: isPositive ? "50%" : `${50 - half}%`,
+                        background: isPositive ? "var(--viz-div-neg)" : "var(--viz-div-pos)",
+                      }}
+                      aria-hidden="true"
+                    />
+                  </>
+                ) : (
+                  <span
+                    className="absolute inset-y-0 left-0 rounded-full transition-all duration-500"
+                    style={{ width: `${half * 2}%`, background: "var(--viz-series-1)" }}
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {contributions.length > sorted.length && (
+        <p className="text-subhead text-muted-foreground">
+          {contributions.length - sorted.length} smaller contributions not shown.
+        </p>
+      )}
+    </div>
   );
 });

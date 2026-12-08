@@ -3,14 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Field, TextInput } from "@/components/workbench";
+import { AuthPanel, linkCls } from "@/components/auth/AuthPanel";
 import { apiClient } from "@/lib/api-client";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
 import { useState } from "react";
@@ -43,37 +37,28 @@ export default function JoinWorkspacePage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-background to-muted p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Join Workspace</CardTitle>
-          <CardDescription>
-            Enter an invite link or code to join a workspace
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Invite Code</label>
-            <Input
-              placeholder="Paste invite code or link"
-              value={inviteCode}
-              onChange={(e) => setInviteCode(e.target.value)}
-            />
-          </div>
-          <Button
-            className="w-full"
-            onClick={handleJoin}
-            disabled={isLoading}
-          >
-            {isLoading ? "Joining..." : "Join Workspace"}
-          </Button>
-          <div className="text-center text-sm text-muted-foreground">
-            <Link href="/onboarding" className="text-primary hover:underline">
-              Back to selection
-            </Link>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+    <AuthPanel
+      title="Join workspace"
+      description="Enter an invite link or code to join a workspace"
+      footer={
+        <Link href="/onboarding" className={linkCls}>
+          Back to selection
+        </Link>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Invite code" htmlFor="invite-code">
+          <TextInput
+            id="invite-code"
+            placeholder="Paste invite code or link"
+            value={inviteCode}
+            onChange={(e) => setInviteCode(e.target.value)}
+          />
+        </Field>
+        <Button className="w-full" onClick={handleJoin} disabled={isLoading}>
+          {isLoading ? "Joining..." : "Join workspace"}
+        </Button>
+      </div>
+    </AuthPanel>
   );
 }

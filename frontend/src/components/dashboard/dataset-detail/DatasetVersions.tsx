@@ -3,7 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiClient } from "@/lib/api-client";
-import { Database, GitCompare, Download, Hash, Rows3, Columns3 } from "lucide-react";
+import { Database, GitCompare } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Group, EmptyState, Notice, Properties } from "@/components/workbench";
 import type { DatasetVersion, VersionDiff } from "@/types";
 
 interface DatasetVersionsProps {
@@ -43,115 +45,67 @@ export function DatasetVersions({ slug, datasetId }: DatasetVersionsProps) {
 
   if (list.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-        <Database className="h-10 w-10 mb-3 opacity-30" />
-        <p className="text-sm font-medium">No versions yet</p>
-        <p className="text-xs mt-1">Versions are created when you re-upload data</p>
-      </div>
+      <Group>
+        <EmptyState icon={Database} title="One version so far" description="A new version is recorded each time this dataset is uploaded again." />
+      </Group>
     );
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3 mb-4">
-        <Database className="h-4 w-4 text-muted-foreground" />
-        <span className="text-sm text-muted-foreground">
-          {list.length} version{list.length > 1 ? "s" : ""} — newest first
-        </span>
-      </div>
-
-      {/* Version List */}
-      <div className="space-y-2">
+      <Group rows>
         {list.map((v, i) => {
-          const canDiff = i < list.length - 1 && diffMode.length === 0;
+          const canDiff = i < list.length - 1;
           const isDiffing = diffMode.includes(v.id);
           return (
-            <div
-              key={v.id}
-              className={`flex items-center gap-4 rounded-lg border p-3 transition-colors ${
-                isDiffing ? "border-primary/50 bg-primary/5" : "border-border hover:bg-muted/40"
-              }`}
-            >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary">
-                v{v.versionNumber}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-medium">
-                    Version {v.versionNumber}
-                  </p>
-                  <span className="text-[10px] text-muted-foreground">
-                    {new Date(v.createdAt).toLocaleDateString("en-US", {
-                      month: "short", day: "numeric", year: "numeric",
-                      hour: "2-digit", minute: "2-digit",
-                    })}
+            <div key={v.id} className={`flex items-center gap-3 px-4 py-2.5 ${isDiffing ? "bg-primary/[0.06]" : ""}`}>
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-fill-strong text-subhead font-semibold tabular-nums">
+                {v.versionNumber}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-callout font-medium">
+                  Version {v.versionNumber}
+                  <span className="ml-2 font-normal text-muted-foreground">
+                    {new Date(v.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}
                   </span>
-                </div>
-                <div className="flex items-center gap-3 mt-0.5 text-[11px] text-muted-foreground">
-                  <span className="flex items-center gap-1"><Rows3 className="h-3 w-3" />{v.rowCount ?? "—"} rows</span>
-                  <span className="flex items-center gap-1"><Columns3 className="h-3 w-3" />{v.columnCount ?? "—"} cols</span>
-                  <span className="flex items-center gap-1"><Hash className="h-3 w-3" />{v.hashSha256?.slice(0, 12)}</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1">
-                {canDiff && (
-                  <button
-                    onClick={() => handleDiff(list[i + 1].id, v.id)}
-                    className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-                  >
-                    <GitCompare className="h-3 w-3" />
-                    Diff
-                  </button>
-                )}
-                {v.changeSummary && (
-                  <span className="text-[10px] italic text-muted-foreground max-w-[160px] truncate">
-                    {v.changeSummary}
-                  </span>
-                )}
-              </div>
+                </span>
+                <span className="block truncate text-subhead text-muted-foreground">
+                  {v.rowCount?.toLocaleString() ?? "—"} rows · {v.columnCount ?? "—"} columns · {v.hashSha256?.slice(0, 10)}
+                  {v.changeSummary ? ` · ${v.changeSummary}` : ""}
+                </span>
+              </span>
+              {canDiff && (
+                <Button variant="ghost" size="sm" onClick={() => handleDiff(list[i + 1].id, v.id)}>
+                  <GitCompare className="h-3.5 w-3.5" />
+                  {isDiffing ? "Hide changes" : "Changes"}
+                </Button>
+              )}
             </div>
           );
         })}
-      </div>
+      </Group>
 
-      {/* Diff Results */}
       {diff && (
-        <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <GitCompare className="h-4 w-4" />
-            <span className="text-sm font-medium">
-              Diff v{diff.versionA} → v{diff.versionB}
-            </span>
-            <button onClick={() => setDiffMode([])} className="ml-auto text-[11px] text-muted-foreground hover:text-foreground">
-              Close
-            </button>
-          </div>
-          {diff.rowCountChanged !== null && (
-            <div className="flex items-center gap-2 text-sm">
-              <Rows3 className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Rows: <strong className={diff.rowCountChanged >= 0 ? "text-emerald-500" : "text-red-500"}>{(diff.rowCountChanged >= 0 ? "+" : "")}{diff.rowCountChanged}</strong></span>
-            </div>
-          )}
-          {diff.columnsAdded.length > 0 && (
-            <div className="text-sm"><span className="text-emerald-500">+ Added:</span> {diff.columnsAdded.join(", ")}</div>
-          )}
-          {diff.columnsRemoved.length > 0 && (
-            <div className="text-sm"><span className="text-red-500">- Removed:</span> {diff.columnsRemoved.join(", ")}</div>
-          )}
-          {diff.columnsChanged.length > 0 && (
-            <div className="text-sm"><span className="text-amber-500">~ Changed:</span> {diff.columnsChanged.join(", ")}</div>
-          )}
+        <Group padded className="space-y-3">
+          <p className="text-callout font-medium">Version {diff.versionA} → {diff.versionB}</p>
+          <Properties
+            items={[
+              ...(diff.rowCountChanged !== null
+                ? [{ label: "Rows", value: <span className={diff.rowCountChanged >= 0 ? "text-success" : "text-destructive"}>{diff.rowCountChanged >= 0 ? "+" : ""}{diff.rowCountChanged.toLocaleString()}</span> }]
+                : []),
+              ...(diff.columnsAdded.length ? [{ label: "Added", value: diff.columnsAdded.join(", ") }] : []),
+              ...(diff.columnsRemoved.length ? [{ label: "Removed", value: diff.columnsRemoved.join(", ") }] : []),
+              ...(diff.columnsChanged.length ? [{ label: "Changed", value: diff.columnsChanged.join(", ") }] : []),
+            ]}
+          />
           {Object.keys(diff.profileChanges).length > 0 && (
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-muted-foreground">Profile Changes:</p>
+            <Notice tone="info" title="Profile changes">
               {Object.entries(diff.profileChanges).map(([k, v]) => (
-                <div key={k} className="text-xs text-muted-foreground">
-                  {k}: {JSON.stringify(v.before)} → {JSON.stringify(v.after)}
-                </div>
+                <span key={k} className="block">{k}: {JSON.stringify(v.before)} → {JSON.stringify(v.after)}</span>
               ))}
-            </div>
+            </Notice>
           )}
-        </div>
+        </Group>
       )}
     </div>
   );

@@ -21,23 +21,23 @@ from pptx.util import Inches, Pt, Emu
 
 log = logging.getLogger(__name__)
 
-# ── Theme colors ──────────────────────────────────────────────────────
-C_DARK    = RGBColor(0x1B, 0x2A, 0x4A)   # Deep navy
-C_MED     = RGBColor(0x2D, 0x5F, 0x9A)   # Medium blue
-C_LIGHT   = RGBColor(0x5B, 0x9B, 0xD5)   # Light blue
-C_ACCENT  = RGBColor(0x27, 0xAE, 0x60)   # Green
-C_WARN    = RGBColor(0xE7, 0x4C, 0x3C)   # Red
-C_GOLD    = RGBColor(0xF3, 0x9C, 0x12)   # Gold/amber
-C_GRAY    = RGBColor(0x7F, 0x8C, 0x8D)   # Gray
-C_DARK_GRAY = RGBColor(0x5D, 0x6D, 0x7E) # Dark gray
-C_BLACK   = RGBColor(0x2C, 0x3E, 0x50)   # Near-black
+# ── Theme colors (brand: brand/logo/GUIDELINES.md) ─────────────────────
+C_DARK    = RGBColor(0x1D, 0x1D, 0x1F)   # Ink
+C_MED     = RGBColor(0x00, 0x71, 0xE3)   # Graphifai Blue
+C_LIGHT   = RGBColor(0x7F, 0xB8, 0xF1)   # Blue, light step
+C_ACCENT  = RGBColor(0x1E, 0x7A, 0x35)   # Success
+C_WARN    = RGBColor(0xD7, 0x00, 0x15)   # Destructive
+C_GOLD    = RGBColor(0xC9, 0x34, 0x00)   # Warning
+C_GRAY    = RGBColor(0x6E, 0x6E, 0x73)   # Secondary label
+C_DARK_GRAY = RGBColor(0x6E, 0x6E, 0x73)
+C_BLACK   = RGBColor(0x1D, 0x1D, 0x1F)   # Ink
 C_WHITE   = RGBColor(0xFF, 0xFF, 0xFF)
-C_LIGHT_BG = RGBColor(0xF8, 0xF9, 0xFA)  # Very light gray
-C_CARD_BG = RGBColor(0xEB, 0xF5, 0xFB)   # Card background
-C_SUBTLE  = RGBColor(0xD5, 0xDB, 0xDB)   # Subtle border
+C_LIGHT_BG = RGBColor(0xF5, 0xF5, 0xF7)  # Paper
+C_CARD_BG = RGBColor(0xF5, 0xF5, 0xF7)   # Paper panels
+C_SUBTLE  = RGBColor(0xE5, 0xE5, 0xEA)   # Hairline
 
-MPL_COLORS = ["#1B2A4A", "#2D5F9A", "#5B9BD5", "#27AE60", "#E74C3C",
-              "#F39C12", "#8E44AD", "#00BCD4", "#FF5722", "#4CAF50"]
+MPL_COLORS = ["#0071E3", "#7FB8F1", "#1D1D1F", "#1E7A35", "#C93400",
+              "#D70015", "#6E6E73", "#004C99", "#5AC8FA", "#8E8E93"]
 MPL_CMAP = "Blues"
 
 SLIDE_W = Inches(13.333)
@@ -1244,6 +1244,28 @@ def build_presentation(
         _slides_ai_narrative(prs, ai_narrative, 13)
 
     buf = io.BytesIO()
+    _brand_fonts(prs)
     prs.save(buf)
     buf.seek(0)
     return buf
+
+
+def _brand_fonts(prs: Presentation) -> None:
+    """Every run in the brand typeface (Inter; PowerPoint substitutes a sans where it isn't installed)."""
+    def runs(shape):
+        if shape.has_text_frame:
+            for p in shape.text_frame.paragraphs:
+                yield from p.runs
+        if getattr(shape, "has_table", False) and shape.has_table:
+            for row in shape.table.rows:
+                for cell in row.cells:
+                    for p in cell.text_frame.paragraphs:
+                        yield from p.runs
+        if shape.shape_type == 6:  # group
+            for sub in shape.shapes:
+                yield from runs(sub)
+
+    for slide in prs.slides:
+        for shape in slide.shapes:
+            for run in runs(shape):
+                run.font.name = "Inter"

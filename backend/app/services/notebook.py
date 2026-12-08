@@ -189,34 +189,141 @@ def _public_module(cls) -> str:
     return cls.__module__
 
 
-def _estimator_code(estimator) -> tuple[str, list[str]]:
-    cls = type(estimator)
-    params, skipped = {}, []
-    for key, value in sorted(estimator.get_params(deep=False).items()):
-        lit = _literal(value)
-        if lit is _Omit:
-            skipped.append(key)
+def _expr(value, imports: set, helpers: list, skipped: list, path: str = ""):
+    """Python source for ``value``: literals as repr, estimators (also nested ones) as constructor calls."""
+    if hasattr(value, "get_params") and isinstance(value, type) is False:
+        cls = type(value)
+        if cls.__module__ == "app.services.estimators":
+            from app.services import estimators as E
+
+            for helper in (E.StandardizedTarget, cls):
+                if helper not in helpers:
+                    helpers.append(helper)
+            imports.add(f"from {_public_module(cls.__mro__[2])} import {cls.__mro__[2].__name__}")
         else:
-            params[key] = lit
-    args = ",\n    ".join(f"{k}={v!r}" for k, v in params.items())
-    code = f"from {_public_module(cls)} import {cls.__name__}\n\nestimator = {cls.__name__}(\n    {args},\n)"
-    return code, skipped
+            imports.add(f"from {_public_module(cls)} import {cls.__name__}")
+        args = []
+        for key, sub in sorted(value.get_params(deep=False).items()):
+            code = _expr(sub, imports, helpers, skipped, f"{path}{key}")
+            if code is _Omit:
+                skipped.append(f"{path}{key}")
+            else:
+                args.append(f"{key}={code}")
+        return f"{cls.__name__}({', '.join(args)})"
+    if isinstance(value, (list, tuple)) and any(hasattr(v, "get_params") or isinstance(v, (list, tuple)) for v in value):
+        parts = [_expr(v, imports, helpers, skipped, path) for v in value]
+        if _Omit in parts:
+            return _Omit
+        inner = ", ".join(parts) + ("," if isinstance(value, tuple) and len(parts) == 1 else "")
+        return f"({inner})" if isinstance(value, tuple) else f"[{inner}]"
+    lit = _literal(value)
+    return _Omit if lit is _Omit else repr(lit)
+
+
+def _estimator_code(estimator) -> tuple[str, list[str]]:
+    imports: set = set()
+    helpers: list = []
+    skipped: list = []
+    call = _expr(estimator, imports, helpers, skipped)
+    # One argument per line for the top-level call (easier to read and edit).
+    cls = type(estimator)
+    top = []
+    for key, sub in sorted(estimator.get_params(deep=False).items()):
+        code = _expr(sub, set(), [], [], key)
+        if code is not _Omit:
+            top.append(f"{key}={code}")
+    call = f"{cls.__name__}(\n    " + ",\n    ".join(top) + ",\n)" if top else f"{cls.__name__}()"
+    code = "\n".join(sorted(imports))
+    if helpers:
+        code += "\n\n\n" + _source(*helpers)
+    return f"{code}\n\nestimator = {call}", skipped
 
 
 def _columns_by_branch(pipeline) -> dict:
     """Column lists per preprocessing branch, read from the fitted transformer (works for old models too)."""
-    out: dict = {"numeric": [], "categorical": [], "date": [], "text": [], "high_cardinality": [],
-                 "target_type": "continuous"}
+    out: dict = {"numeric": [], "categorical": [], "date": [], "text": [], "high_cardinality": [], "image": [],
+                 "target_type": "continuous", "missing_indicator": False, "text_topics": 0,
+                 "image_encoder": "handmade", "text_encoder": "tfidf", "encoder_epochs": 0}
     pre = pipeline.named_steps["preprocessor"]
     for name, transformer, cols in pre.transformers_:
+        if name.startswith(("image_cnn_", "text_bert_")):  # one pretrained-network branch per column
+            branch = "image" if name.startswith("image") else "text"
+            out[branch] += [str(c) for c in cols]
+            out[f"{branch}_encoder"] = "resnet18" if branch == "image" else "distilbert"
+            out["encoder_epochs"] = int(getattr(transformer, "epochs", 0) or 0)
         if name in out:
             out[name] = [str(c) for c in cols]
         if name == "high_cardinality":
             out["target_type"] = transformer.target_type
+        if name == "text":
+            out["text_topics"] = int(getattr(transformer, "topics", 0) or 0)
+        if name == "numeric":
+            imputer = transformer.steps[0][1] if hasattr(transformer, "steps") else transformer
+            out["missing_indicator"] = bool(getattr(imputer, "add_indicator", False))
     return out
 
 
-def model_notebook(dataset, model, artifacts: dict) -> dict:
+def _network_helpers() -> str:
+    """The pretrained-network branches (app/services/encoders.py) and their torch helper process,
+    written next to the notebook. The weights are read from PRETRAINED_DIR, as on the platform."""
+    import inspect
+
+    from app.services import encoders as E
+    from app.services import encoders_worker as W
+
+    source = inspect.getsource(E)
+    source = source.split('"""', 2)[2]  # without the module docstring
+    keep = []
+    for line in source.splitlines():
+        if line.startswith(("from __future__", "from app.")):
+            continue
+        if line.startswith("_BACKEND = "):
+            line = f"_BACKEND = Path({str(E._BACKEND)!r})  # where the platform keeps pretrained/"
+        if line.startswith("WORKER_SCRIPT = "):
+            line = 'WORKER_SCRIPT = str(Path("encoders_worker.py").resolve())  # written below'
+        keep.append(line)
+    return ("# Pretrained networks: torch runs in a helper process (see the platform's encoders.py).\n"
+            f"from pathlib import Path\nPath('encoders_worker.py').write_text({inspect.getsource(W)!r})\n"
+            + "\n".join(keep))
+
+
+def _recipe_cells(dataset, parent, joined_files: dict[str, str]) -> list[dict]:
+    """Rebuild a prepared dataset from the file it was made from, with the same recipe steps."""
+    from app.api.v1.recipes import recipe_module_source
+    from app.services import recipes as R
+
+    steps = (dataset.recipe or {}).get("steps") or []
+    fmt = (parent.file_format or "csv").lower()
+    reader = READERS.get(fmt, "read_csv")
+    ext = "xlsx" if reader == "read_excel" and fmt not in ("xls",) else fmt if fmt in READERS else "csv"
+    return [
+        _md("## Data preparation\n",
+            f"{md_text(dataset.name or 'This dataset')} was prepared on the platform from "
+            f"{md_text(parent.name or 'another dataset')} with {len(steps)} recipe step(s). "
+            "The next cells repeat those steps on the original file, so the preparation is part of the "
+            "reproduction too (the platform's step code is copied below)."),
+        _code(recipe_module_source()),
+        _code(R.to_python(steps, joined_files)),
+        _code(f"""
+            import io
+            import os
+
+            SOURCE_FILE = {f"{parent.name}.{ext}"!r}  # the dataset the recipe started from
+            source = pd.{reader}(SOURCE_FILE)
+            source.columns = [str(c) for c in source.columns]
+            # The platform stored the prepared table as CSV and trained on that file: read it back the same way.
+            df = pd.read_csv(io.StringIO(prepare(source).to_csv(index=False)))
+            PREPARED_FILE = {f"{dataset.name}.csv"!r}
+            if os.path.exists(PREPARED_FILE):  # optional check against the platform's prepared file
+                pd.testing.assert_frame_equal(df, pd.read_csv(PREPARED_FILE), check_dtype=False)
+                print("Prepared table matches", PREPARED_FILE)
+            print(df.shape)
+            df.head()
+        """),
+    ]
+
+
+def model_notebook(dataset, model, artifacts: dict, parent=None, joined_files: dict[str, str] | None = None) -> dict:
     from app.services import features as F
     from app.services.inference import _as_text
     from app.tasks.training import _build_preprocessor
@@ -261,16 +368,43 @@ def model_notebook(dataset, model, artifacts: dict) -> dict:
     helpers = [
         "import re\nimport warnings\nfrom dataclasses import dataclass\n"
         "from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin",
-        _source(F._parse_dates, F.DateFeatures, F.TextFeatures, _as_text, _build_preprocessor),
+        f"_CURRENCY = {F._CURRENCY!r}\n_GROUPED = {F._GROUPED!r}\n\n"
+        + _source(F._clean_number, F.to_number, F._parse_dates, F.DateFeatures, F.TextFeatures, _as_text,
+                  _build_preprocessor),
     ]
+    networks = branches["image_encoder"] != "handmade" or branches["text_encoder"] != "tfidf"
+    if branches["image"] or networks:
+        from app.services import images as IM
+
+        helpers.append(
+            "import base64\nimport binascii\nimport io\n\n"
+            + "\n".join(f"{n} = {getattr(IM, n)!r}" for n in ("THUMB", "GRID", "ORIENTATIONS", "HUE_BINS", "LAYOUT"))
+            + "\n\n" + _source(IM._decode, IM._open, IM._hog, IM.image_vector, IM.thumbnail)
+            + f"\n\nFEATURE_NAMES = {IM.FEATURE_NAMES!r}\n\n" + _source(IM.ImageFeatures)
+        )
+    if networks:
+        helpers.append(_network_helpers())
+    is_panel = forecast is not None and hasattr(forecast, "specs")
     if forecast is not None:
         helpers.append(
             f"BASE_LAGS = {F.BASE_LAGS!r}\nWINDOWS = {F.WINDOWS!r}\n_SEASONS = {F._SEASONS!r}\n\n"
             + _source(F.ForecastError, F.ForecastSpec, F.prepare_series, F._season, F.make_forecast_spec,
                       F._steps_after, F.forecast_frame, F.ChangeFromLast)
         )
+    if is_panel:
+        from app.services import forecast_panel as FP
+
+        helpers.append(
+            "import dataclasses\nfrom dataclasses import field\n\n"
+            f"MAX_SERIES = {FP.MAX_SERIES!r}\n\n"
+            + _source(FP.PanelSpec, FP._key, FP.prepare_panel, FP.make_panel_spec, FP.panel_frame,
+                      FP.training_rows, FP.split_at_common_date)
+        )
     cells.append(_code("\n\n".join(helpers)))
-    cells.append(_load_cell(dataset.name or "dataset", dataset.file_format))
+    if parent is not None and (dataset.recipe or {}).get("steps"):
+        cells.extend(_recipe_cells(dataset, parent, joined_files or {}))
+    else:
+        cells.append(_load_cell(dataset.name or "dataset", dataset.file_format))
 
     cells.append(_md("## Columns\n",
                      "As decided at training time. Left out: "
@@ -286,10 +420,35 @@ def model_notebook(dataset, model, artifacts: dict) -> dict:
         TEXT = {branches['text']!r}  # free text: TF-IDF word features
         HIGH_CARDINALITY = {branches['high_cardinality']!r}  # many categories: target encoding
         TARGET_TYPE = {branches['target_type']!r}
+        MISSING_INDICATOR = {branches['missing_indicator']!r}  # 0/1 "was missing" columns for numbers with blanks
+        IMAGES = {branches['image']!r}  # base64 images: colour, edge and layout features
+        TEXT_TOPICS = {branches['text_topics']!r}  # > 0: LSA topics instead of TF-IDF word weights
+        IMAGE_ENCODER = {branches['image_encoder']!r}  # "resnet18": pretrained convolutional network
+        TEXT_ENCODER = {branches['text_encoder']!r}  # "distilbert": pretrained transformer
+        ENCODER_EPOCHS = {branches['encoder_epochs']!r}  # > 0: the network's last block is fine-tuned first
         TEST_SIZE = {test_size!r}
     """))
 
-    if forecast is not None:
+    if is_panel:
+        cells.append(_md("## Forecast rows\n",
+                         f"Every feature is at least {int(forecast.horizon)} steps old, except the known-ahead "
+                         "columns; each series keeps its own history and all are cut at the same date for the test period."))
+        cells.append(_code(f"""
+            DATE_COLUMN = {forecast.date_column!r}
+            HORIZON = {int(forecast.horizon)!r}
+            LAGGED = {list(forecast.exog)!r}
+            SERIES_COLUMN = {forecast.series_column!r}
+            KNOWN_AHEAD = {list(forecast.known)!r}
+
+            panel = prepare_panel(df, DATE_COLUMN, TARGET, SERIES_COLUMN, LAGGED, KNOWN_AHEAD)
+            spec = make_panel_spec(panel, DATE_COLUMN, TARGET, HORIZON, SERIES_COLUMN, LAGGED, KNOWN_AHEAD)
+            X, y = training_rows(spec)
+            n_train = split_at_common_date(spec, X, TEST_SIZE)
+            X_train, X_test = X.iloc[:n_train], X.iloc[n_train:]
+            y_train, y_test = y.iloc[:n_train], y.iloc[n_train:]
+            print(len(spec.specs), "series,", len(X_train), "training rows,", len(X_test), "test rows")
+        """))
+    elif forecast is not None:
         cells.append(_md("## Forecast rows\n",
                          f"Every feature is at least {int(forecast.horizon)} steps old; the test set is the latest rows."))
         cells.append(_code(f"""
@@ -334,7 +493,7 @@ def model_notebook(dataset, model, artifacts: dict) -> dict:
             X = data[FEATURES].copy()
             y = data[TARGET].copy()
             for col in NUMERIC:
-                X[col] = pd.to_numeric(X[col], errors="coerce").replace([np.inf, -np.inf], np.nan).astype(float)
+                X[col] = to_number(X[col])  # "$1,234", "12%" and "(300)" read as numbers
             for col in CATEGORICAL + HIGH_CARDINALITY:
                 X[col] = X[col].astype(object).map(_as_text)
             for col in TEXT:
@@ -358,14 +517,16 @@ def model_notebook(dataset, model, artifacts: dict) -> dict:
         {textwrap.indent(estimator_code, " " * 8).lstrip()}
 
         pipeline = Pipeline([
-            ("preprocessor", _build_preprocessor(NUMERIC, CATEGORICAL, DATES, TEXT, HIGH_CARDINALITY, TARGET_TYPE)),
+            ("preprocessor", _build_preprocessor(NUMERIC, CATEGORICAL, DATES, TEXT, HIGH_CARDINALITY, TARGET_TYPE,
+                                                 MISSING_INDICATOR, IMAGES, TEXT_TOPICS,
+                                                 IMAGE_ENCODER, TEXT_ENCODER, ENCODER_EPOCHS)),
             ("scaler", RobustScaler()),
             ("model", estimator),
         ])
     """
     if learns_change:
         fit_code += f"""
-        # The model learns the change since the value HORIZON steps earlier (follows trends).
+        # The model learns the change since this earlier value (follows trends; one season back also removes the cycle).
         pipeline = ChangeFromLast(pipeline, {pipeline.base_column!r})
     """
     balance = hp.get("class_balance", "unrecorded")
@@ -395,7 +556,22 @@ def model_notebook(dataset, model, artifacts: dict) -> dict:
     """
     cells.append(_code(fit_code))
 
-    if is_class:
+    threshold = artifacts.get("threshold")
+    if is_class and threshold is not None:
+        cells.append(_md("## Yes/no cut-off\n",
+                         f"The platform predicts the second class when its probability is at least {float(threshold):.2f}, "
+                         "a cut-off chosen on out-of-fold predictions of the training rows (0.50 unless another "
+                         "value clearly scored better)."))
+        score_code = f"""
+            THRESHOLD = {float(threshold)!r}
+            y_pred = (pipeline.predict_proba(X_test)[:, 1] >= THRESHOLD).astype(int)
+            metrics = {{
+                "accuracy": accuracy_score(y_test, y_pred),
+                "balanced_accuracy": balanced_accuracy_score(y_test, y_pred),
+                "f1_macro": f1_score(y_test, y_pred, average="macro", zero_division=0),
+            }}
+        """
+    elif is_class:
         score_code = """
             y_pred = pipeline.predict(X_test)
             metrics = {
@@ -425,5 +601,187 @@ def model_notebook(dataset, model, artifacts: dict) -> dict:
             pd.Series(model.feature_importances_, index=names).sort_values().tail(15).plot.barh(
                 title="Feature importance (encoded columns)")
             plt.show()
+    """))
+    return _notebook(cells)
+
+
+# ── Competition mode ────────────────────────────────────────────────────
+
+
+def _engine_source() -> str:
+    """``competition_engine`` without its docstring and platform imports (the helpers are defined above it)."""
+    from app.services import competition_engine as CE
+
+    source = inspect.getsource(CE).split('"""', 2)[2]
+    return "\n".join(line for line in source.splitlines()
+                     if not line.startswith(("from __future__", "from app.")))
+
+
+def _file_name(dataset, fallback: str) -> str:
+    if dataset is None:
+        return f"{fallback}.csv"
+    fmt = (dataset.file_format or "csv").lower()
+    reader = READERS.get(fmt, "read_csv")
+    ext = "xlsx" if reader == "read_excel" and fmt not in ("xls",) else fmt if fmt in READERS else "csv"
+    return f"{dataset.name}.{ext}"
+
+
+def competition_notebook(competition, artifacts: dict, files: dict) -> dict:
+    """Repeat a competition run: same folds, models, blend and post-processing; writes submission.csv.
+
+    ``files`` maps "train" / "test" / "sample" to their Dataset rows (sample may be None).
+    """
+    from app.services import competition as C
+    from app.services import estimators
+    from app.services import features as F
+    from app.services.competition_engine import METRICS
+    from app.services.inference import _as_text
+    from app.tasks.training import _build_preprocessor
+
+    spec = artifacts["spec"]
+    columns = artifacts["columns"]
+    validation = artifacts["validation"]
+    metric = METRICS[spec["metric"]]
+    task = artifacts["task"]
+    estimate = artifacts.get("estimate") or {}
+    readers = {}
+    for role in ("train", "test", "sample"):
+        dataset = files.get(role)
+        fmt = ((dataset.file_format if dataset is not None else None) or "csv").lower()
+        readers[role] = (_file_name(dataset, role), READERS.get(fmt, "read_csv")) if dataset is not None or role != "sample" else None
+
+    cells = [
+        _md(f"# {md_text(competition.name)}\n",
+            "\n",
+            f"Competition mode on the platform: predict {md_text(spec['target'])} ({task}), scored with "
+            f"{md_text(metric.label)} ({'higher' if metric.higher_is_better else 'lower'} is better). "
+            "This notebook repeats the run: the same columns, folds, models, blend weights and post-processing. "
+            "It prints its cross-validated score next to the platform's, then refits on every training row "
+            "and writes `submission.csv`."),
+        _code("""
+            import numpy as np
+            import pandas as pd
+            from sklearn.pipeline import Pipeline
+            from sklearn.preprocessing import RobustScaler
+        """),
+        _md("## Platform helpers\n", "Copied from the platform's source: column typing, dates, text and the "
+            "preprocessor, then the competition engine (metrics, folds, blending, submission checks)."),
+    ]
+    helpers = [
+        "import re\nimport warnings\nfrom dataclasses import dataclass\n"
+        "from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin",
+        f"_CURRENCY = {F._CURRENCY!r}\n_GROUPED = {F._GROUPED!r}\n\n"
+        + _source(F._clean_number, F.to_number, F._parse_dates, F.DateFeatures, F.TextFeatures, _as_text,
+                  _build_preprocessor),
+    ]
+    if columns.get("images"):
+        from app.services import images as IM
+
+        helpers.append(
+            "import base64\nimport binascii\nimport io\n\n"
+            + "\n".join(f"{n} = {getattr(IM, n)!r}" for n in ("THUMB", "GRID", "ORIENTATIONS", "HUE_BINS", "LAYOUT"))
+            + "\n\n" + _source(IM._decode, IM._open, IM._hog, IM.image_vector, IM.thumbnail)
+            + f"\n\nFEATURE_NAMES = {IM.FEATURE_NAMES!r}\n\n" + _source(IM.ImageFeatures)
+        )
+    cells.append(_code("\n\n".join(helpers)))
+    cells.append(_code(_engine_source() + "\n\n\n" + _source(C._python, C.target_classes, C.encode_target)))
+
+    load = [f"# Download the competition files from the platform and put them next to this notebook."]
+    for role in ("train", "test", "sample"):
+        if readers[role] is None:
+            load.append("sample = None  # no sample submission was given: the submission follows the test file")
+            continue
+        name, reader = readers[role]
+        load.append(f"{role} = pd.{reader}({name!r})")
+        load.append(f"{role}.columns = [str(c) for c in {role}.columns]")
+    load.append("print(train.shape, test.shape, None if sample is None else sample.shape)")
+    cells.append(_code("\n".join(load)))
+
+    dropped = columns.get("dropped") or {}
+    cells.append(_md("## What the brief asks for\n",
+                     f"Target {md_text(spec['target'])}, id {md_text(spec['id_column'])}, submission format "
+                     f"{md_text(spec['output'])}. Columns left out: "
+                     + (", ".join(f"{md_text(c)} ({md_text(r)})" for c, r in list(dropped.items())[:30]) or "none")
+                     + "."))
+    plain_columns = {k: list(v) for k, v in columns.items() if k != "dropped"}
+    cells.append(_code(f"""
+        SPEC = {_literal(spec)!r}
+        COLUMNS = {plain_columns!r}
+        METRIC = SPEC["metric"]
+        K = SPEC.get("k")
+        TASK = {task!r}
+        LOG_TARGET = {bool(artifacts.get('log_target'))!r}  # RMSLE: models learn log(1 + y)
+        BALANCED = {bool(artifacts.get('balanced'))!r}  # balanced class weights (macro F1 / balanced accuracy)
+
+        data = train[train[SPEC["target"]].notna()].reset_index(drop=True)
+        if TASK == "classification":
+            CLASSES = target_classes(data[SPEC["target"]])
+            y = encode_target(data[SPEC["target"]], CLASSES)
+            N_CLASSES = len(CLASSES)
+            TARGET_TYPE = "binary" if N_CLASSES == 2 else "multiclass"
+        else:
+            CLASSES, N_CLASSES, TARGET_TYPE = None, None, "continuous"
+            y = pd.to_numeric(data[SPEC["target"]]).to_numpy(dtype=float)
+        X = prepare_features(data, COLUMNS)
+        X_test = prepare_features(test, COLUMNS)
+
+
+        def make_preprocessor():
+            return Pipeline([
+                ("preprocessor", _build_preprocessor(COLUMNS["numeric"], COLUMNS["categorical"], COLUMNS["dates"],
+                                                     COLUMNS["text"], COLUMNS["high_cardinality"], TARGET_TYPE,
+                                                     image_cols=COLUMNS["images"])),
+                ("scaler", RobustScaler()),
+            ])
+    """))
+
+    scheme = validation["scheme"]
+    cells.append(_md("## Validation\n", md_text(validation.get("reason") or "")))
+    group = f'data[{validation.get("group_column")!r}]' if scheme == "group" else "None"
+    times = f'data[{validation.get("time_column")!r}]' if scheme == "time" else "None"
+    cells.append(_code(f"""
+        folds = make_folds(y, task=TASK, scheme={scheme!r}, n_folds={int(artifacts.get('folds') or 5)!r},
+                           groups={group}, times={times})
+        cache = transform_folds(make_preprocessor, X, y, folds)
+        print(len(folds), "folds")
+    """))
+
+    member_code = ["MEMBERS = []"]
+    skipped_all: list[str] = []
+    for m in artifacts["members"]:
+        code, skipped = _estimator_code(estimators.build(m["key"], m.get("params") or {}, task))
+        skipped_all += skipped
+        member_code.append(f"\n# {m['name']}\n{code}\nMEMBERS.append(({m['name']!r}, estimator))")
+    weights = {n: float(w) for n, w in artifacts["weights"].items()}
+    cells.append(_md("## Models and blend\n",
+                     "The models in the blend, with the settings the search found, and their weights "
+                     "(chosen by ensemble selection on out-of-fold predictions)."
+                     + (f" Left at their defaults (not writable as plain values): {md_text(', '.join(skipped_all))}."
+                        if skipped_all else "")))
+    cells.append(_code("\n".join(member_code) + f"\n\nWEIGHTS = {weights!r}\nPOST = {_literal(artifacts.get('post_process'))!r}"))
+    cells.append(_md("## Cross-validated score\n", "Next to the platform's."))
+    cells.append(_code(f"""
+        oofs = {{name: out_of_fold(est, cache, y, folds, task=TASK, n_classes=N_CLASSES,
+                                   log_target=LOG_TARGET, balanced=BALANCED)
+                for name, est in MEMBERS}}
+        blended = blend(oofs, WEIGHTS)
+        scored = score_folds(METRIC, y, blended, folds, n_classes=N_CLASSES, k=K, post=POST)
+        PLATFORM = {_literal(estimate.get('mean'))!r}
+        print(METRIC, "notebook", round(scored["mean"], 5), "± ", round(scored["std"] or 0, 5), " platform", PLATFORM)
+    """))
+    cells.append(_md("## Submission\n", "Refit on every training row, predict the test file, match the sample "
+                     "file by id and run the same checks as the platform."))
+    cells.append(_code("""
+        prep = make_preprocessor()
+        Xt = prep.fit_transform(X, y)
+        model = WeightedBlend(members=MEMBERS, weights=[WEIGHTS[n] for n, _ in MEMBERS], task=TASK,
+                              n_classes=N_CLASSES, log_target=LOG_TARGET).fit(Xt, y, balanced=BALANCED)
+        final = decide(METRIC, model.predict_proba(prep.transform(X_test)), POST, K)
+        submission = build_submission(SPEC, test[SPEC["id_column"]], final, CLASSES, sample)
+        checks = check_submission(submission, SPEC, test_ids=test[SPEC["id_column"]], sample=sample, classes=CLASSES)
+        for c in checks:
+            print("OK  " if c["ok"] else "FAIL", c["check"], "-", c["detail"])
+        submission.to_csv("submission.csv", index=False)
+        submission.head()
     """))
     return _notebook(cells)

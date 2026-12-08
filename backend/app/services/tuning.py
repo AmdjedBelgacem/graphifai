@@ -74,13 +74,75 @@ def _logistic(t, task):
     return {"C": t.suggest_float("C", 1e-3, 100.0, log=True)}
 
 
+def _hist_gradient_boosting(t, task):
+    return {
+        "max_iter": t.suggest_int("max_iter", 100, 600, step=50),
+        "learning_rate": t.suggest_float("learning_rate", 0.01, 0.3, log=True),
+        "max_leaf_nodes": t.suggest_int("max_leaf_nodes", 8, 128, log=True),
+        "min_samples_leaf": t.suggest_int("min_samples_leaf", 5, 100, log=True),
+        "l2_regularization": t.suggest_float("l2_regularization", 1e-4, 10.0, log=True),
+    }
+
+
+def _ridge(t, task):
+    return {"alpha": t.suggest_float("alpha", 1e-3, 1e3, log=True)}
+
+
+def _lasso(t, task):  # standardized target: alpha 1 would drop every column
+    return {"alpha": t.suggest_float("alpha", 1e-5, 0.5, log=True)}
+
+
+def _elastic_net(t, task):
+    return {"alpha": t.suggest_float("alpha", 1e-5, 0.5, log=True),
+            "l1_ratio": t.suggest_float("l1_ratio", 0.05, 0.95)}
+
+
+def _svm(t, task):
+    params = {"C": t.suggest_float("C", 1e-2, 1e2, log=True),
+              "gamma": t.suggest_categorical("gamma", ["scale", "auto"])}
+    if task == "regression":
+        params["epsilon"] = t.suggest_float("epsilon", 0.01, 0.5, log=True)  # in standardized target units
+    return params
+
+
+def _knn(t, task):
+    return {"n_neighbors": t.suggest_int("n_neighbors", 3, 50, log=True),
+            "weights": t.suggest_categorical("weights", ["uniform", "distance"]),
+            "p": t.suggest_categorical("p", [1, 2])}
+
+
+def _naive_bayes(t, task):
+    return {"var_smoothing": t.suggest_float("var_smoothing", 1e-12, 1e-2, log=True)}
+
+
+_LAYERS = {"32": (32,), "64": (64,), "64-32": (64, 32), "128-64": (128, 64), "128-64-32": (128, 64, 32)}
+
+
+def _neural_network(t, task):
+    return {
+        # Optuna stores only plain values: the layer shape is picked by name.
+        "hidden_layer_sizes": _LAYERS[t.suggest_categorical("layers", list(_LAYERS))],
+        "alpha": t.suggest_float("alpha", 1e-6, 1e-1, log=True),
+        "learning_rate_init": t.suggest_float("learning_rate_init", 1e-4, 1e-2, log=True),
+    }
+
+
 SPACES = {
     "random_forest": _forest,
+    "extra_trees": _forest,
     "gradient_boosting": _gradient_boosting,
+    "hist_gradient_boosting": _hist_gradient_boosting,
     "xgboost": _xgboost,
     "lightgbm": _lightgbm,
     "logistic_regression": _logistic,
-    # linear_regression has nothing to tune.
+    "ridge": _ridge,
+    "lasso": _lasso,
+    "elastic_net": _elastic_net,
+    "svm": _svm,
+    "knn": _knn,
+    "naive_bayes": _naive_bayes,
+    "neural_network": _neural_network,
+    # linear_regression has nothing to tune; stacking's members keep their defaults.
 }
 
 

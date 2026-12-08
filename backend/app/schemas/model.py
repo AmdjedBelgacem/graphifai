@@ -27,10 +27,25 @@ class TrainConfig(BaseModel):
     tune: bool = False
     tuning_trials: int = Field(default=30, ge=5, le=200)
     parent_model_id: uuid.UUID | None = None
+    # Binary models: a fixed yes/no cut-off (default: chosen on out-of-fold predictions).
+    threshold: float | None = Field(default=None, gt=0.0, lt=1.0)
+    # Scores per value of this column on the test rows (fairness). It may be a column left out of the features.
+    group_column: str | None = None
+    # Free text: 0 = TF-IDF word weights; n > 0 = n LSA topics per text column.
+    text_topics: int = Field(default=0, ge=0, le=100)
+    # Pretrained networks: images through ResNet-18 (a convolutional network), text through DistilBERT
+    # (a transformer); encoder_epochs > 0 fine-tunes the network's last block on the target first.
+    image_encoder: str = Field(default="handmade", pattern="^(handmade|resnet18)$")
+    text_encoder: str = Field(default="tfidf", pattern="^(tfidf|distilbert)$")
+    encoder_epochs: int = Field(default=0, ge=0, le=10)
 
     # Time series
     date_column: str | None = None
     forecast_horizon: int = Field(default=30, ge=1, le=365)
+    # Many series in one file (store, product ...): one global model, each series its own history.
+    series_column: str | None = None
+    # Numeric columns whose value on the forecast date is known in advance (planned price, promotion, holiday).
+    known_columns: list[str] = Field(default_factory=list, max_length=20)
 
 
 class ModelResponse(UUIDMixin, TimestampMixin):

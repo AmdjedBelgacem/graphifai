@@ -1,30 +1,31 @@
 "use client";
 
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { AlertTriangle, BarChart3, Check, GitBranch, Lightbulb, MessageSquare, Pencil, Rocket, Shapes, Target, Wand2, X } from "lucide-react";
+import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
-import { DataPreviewTable } from "@/components/dashboard/DataPreviewTable";
+import { formatBytes, formatDate } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DatasetHeroHeader } from "@/components/dashboard/dataset-detail/DatasetHeroHeader";
-import { DatasetStatsRow } from "@/components/dashboard/dataset-detail/DatasetStatsRow";
+import { Button } from "@/components/ui/button";
+import { StatusLabel, primaryMetric } from "@/components/dashboard/StatusLabel";
+import { DataPreviewTable } from "@/components/dashboard/DataPreviewTable";
 import { DataProfileGrid } from "@/components/dashboard/dataset-detail/DataProfileGrid";
-import { DatasetHealthPanel } from "@/components/dashboard/dataset-detail/DatasetHealthPanel";
-import { DatasetMetadataCard } from "@/components/dashboard/dataset-detail/DatasetMetadataCard";
 import { DatasetChat } from "@/components/dashboard/dataset-detail/DatasetChat";
 import { DatasetCharts, type ChartData } from "@/components/dashboard/dataset-detail/DatasetCharts";
 import { TargetAnalysis } from "@/components/dashboard/dataset-detail/TargetAnalysis";
 import { SegmentsPanel } from "@/components/dashboard/dataset-detail/SegmentsPanel";
 import { AnomaliesPanel } from "@/components/dashboard/dataset-detail/AnomaliesPanel";
 import { DatasetVersions } from "@/components/dashboard/dataset-detail/DatasetVersions";
-import { BarChart3, Target, Shapes, ScanSearch, Rocket, GitBranch, MessageSquare, Loader2, CheckCircle2, Clock, AlertCircle, ChevronRight } from "lucide-react";
-import { MobileTopBar } from "@/components/dashboard/MobileTopBar";
-import { MobileBottomNav } from "@/components/dashboard/MobileBottomNav";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { toast } from "sonner";
+import { PreparePanel } from "@/components/dashboard/dataset-detail/PreparePanel";
+import { ExportDropdown } from "@/components/dashboard/dataset-detail/ExportDropdown";
+import { getQualityLabel } from "@/components/dashboard/dataset-detail/QualityRing";
+import {
+  MainPane, InspectorSection, Properties, Section, Group, EmptyState, Notice, InlineBar, ListRow, RowDot, statusTone, TextInput,
+} from "@/components/workbench";
 
 interface DatasetDetail {
   id: string;
@@ -39,6 +40,8 @@ interface DatasetDetail {
   created_at: string;
   updated_at: string;
   is_training: boolean;
+  parent_dataset_id?: string | null;
+  recipe?: { steps: Array<{ op: string } & Record<string, unknown>> } | null;
   profile: Record<string, unknown> | null;
   cleaning_report: Record<string, unknown> | null;
   ai_summary: {
@@ -78,10 +81,23 @@ interface LineageData {
   }>;
 }
 
-function getQualityScore(summary: DatasetDetail["ai_summary"] | null | undefined): number {
-  if (summary?.quality_score) return summary.quality_score;
-  const issues = summary?.potential_issues?.length ?? 0;
-  return Math.max(0, Math.min(100, 100 - issues * 2.5));
+/**
+ * Quality out of 100: the AI summary's score when it gives a number, otherwise
+ * 100 − 2 × the share of missing cells (the same rule as the PowerPoint export).
+ * null when neither exists, so the page never shows an invented score.
+ */
+function getQualityScore(ds: DatasetDetail | undefined): number | null {
+  const ai = ds?.ai_summary?.quality_score;
+  if (typeof ai === "number" && Number.isFinite(ai)) return Math.max(0, Math.min(100, ai));
+  const ms = ds?.profile?.missing_summary as { overall_missing_pct?: number } | undefined;
+  if (typeof ms?.overall_missing_pct === "number") return Math.max(0, Math.min(100, 100 - ms.overall_missing_pct * 2));
+  return null;
+}
+
+function toStringList(v: unknown): string[] {
+  if (Array.isArray(v)) return v.map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
+  if (v && typeof v === "object") return Object.values(v).flatMap((x) => (Array.isArray(x) ? x : [x])).map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
+  return typeof v === "string" && v ? [v] : [];
 }
 
 function parseAnomalies(
@@ -89,25 +105,71 @@ function parseAnomalies(
 ): Array<{ text: string; column: string; detail?: string }> {
   if (!cleaningReport) return [];
   const anomalies: Array<{ text: string; column: string; detail?: string }> = [];
-  const missing = cleaningReport.missing_values as Array<{ column: string; count: number }> | undefined;
-  const outliers = cleaningReport.outliers as Array<{ column: string; count: number }> | undefined;
-  if (missing) {
+  type Item = { column: string; count?: number; missing_count?: number; outlier_count?: number; missing_pct?: number; outlier_pct?: number };
+  const missing = cleaningReport.missing_values as Item[] | undefined;
+  const outliers = cleaningReport.outliers as Item[] | undefined;
+  if (Array.isArray(missing)) {
     missing.slice(0, 3).forEach((m) => {
-      anomalies.push({ text: `${m.count} missing values in`, column: m.column });
+      const n = m.missing_count ?? m.count;
+      anomalies.push({
+        text: n != null ? `${n.toLocaleString()} missing values in` : "Missing values in",
+        column: m.column,
+        detail: m.missing_pct != null ? `(${m.missing_pct}% of rows)` : undefined,
+      });
     });
   }
-  if (outliers) {
+  if (Array.isArray(outliers)) {
     outliers.slice(0, 2).forEach((o) => {
-      anomalies.push({ text: "Outliers detected in", column: o.column, detail: `(n=${o.count})` });
+      const n = o.outlier_count ?? o.count;
+      anomalies.push({
+        text: n != null ? `${n.toLocaleString()} unusually large or small values in` : "Outliers in",
+        column: o.column,
+      });
     });
   }
   return anomalies;
 }
 
-function ModelStatusBadge({ status }: { status: string }) {
-  if (status === "completed") return <Badge variant="success" className="text-[9px] px-1.5 py-0 h-3.5"><CheckCircle2 className="h-2.5 w-2.5 mr-0.5" />Done</Badge>;
-  if (status === "running" || status === "pending") return <Badge variant="warning" className="text-[9px] px-1.5 py-0 h-3.5"><Clock className="h-2.5 w-2.5 mr-0.5" />Running</Badge>;
-  return <Badge variant="destructive" className="text-[9px] px-1.5 py-0 h-3.5"><AlertCircle className="h-2.5 w-2.5 mr-0.5" />Failed</Badge>;
+function Unavailable({ status }: { status?: string }) {
+  return (
+    <Group>
+      <EmptyState
+        title={status === "failed" ? "Analysis failed" : "Still analysing"}
+        description={status === "failed" ? "This file could not be read. Try uploading it again." : "This appears as soon as the analysis finishes."}
+      />
+    </Group>
+  );
+}
+
+/** The title, with an inline rename. */
+function EditableTitle({ name, onRename }: { name: string; onRename: (n: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(name);
+  if (!editing) {
+    return (
+      <span className="group inline-flex items-center gap-2">
+        {name}
+        <button
+          onClick={() => { setValue(name); setEditing(true); }}
+          className="rounded-full p-1 text-muted-foreground opacity-60 transition hover:bg-fill hover:opacity-100"
+          aria-label="Rename"
+          data-tour="dataset-rename"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+      </span>
+    );
+  }
+  const save = () => { if (value.trim() && value.trim() !== name) onRename(value.trim()); setEditing(false); };
+  return (
+    <span className="flex items-center gap-1.5">
+      <TextInput autoFocus value={value} onChange={(e) => setValue(e.target.value)} aria-label="Dataset name"
+        onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setEditing(false); }}
+        className="h-8 max-w-sm text-section" />
+      <button onClick={save} className="rounded-full p-1.5 text-primary hover:bg-fill" aria-label="Save name"><Check className="h-4 w-4" /></button>
+      <button onClick={() => setEditing(false)} className="rounded-full p-1.5 text-muted-foreground hover:bg-fill" aria-label="Cancel"><X className="h-4 w-4" /></button>
+    </span>
+  );
 }
 
 export default function DatasetDetailPage() {
@@ -139,9 +201,10 @@ export default function DatasetDetailPage() {
   });
 
   const ds = dataset;
-  const qualityScore = getQualityScore(ds?.ai_summary);
+  const qualityScore = getQualityScore(ds);
   const anomalies = parseAnomalies(ds?.cleaning_report);
-  const features = ds?.ai_summary?.feature_suggestions ?? [];
+  // The AI summary is model output: only trust arrays (a provider may return an object or text).
+  const features = toStringList(ds?.ai_summary?.feature_suggestions);
 
   const handleDeployToTraining = () => {
     router.push(`/w/${slug}/studio/models/train?dataset=${datasetId}`);
@@ -161,334 +224,248 @@ export default function DatasetDetailPage() {
 
   if (isLoading) {
     return (
-      <>
-        <MobileTopBar />
-        <div className="dashboard-content space-y-4">
-          <Skeleton className="h-28 w-full rounded-xl" />
-          <div className="dataset-stats-grid">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Card key={i} className="border-border/40">
-                <CardContent className="p-4 space-y-2">
-                  <Skeleton className="h-3 w-16" />
-                  <Skeleton className="h-7 w-12" />
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-          <div className="dataset-detail-grid">
-            <Skeleton className="h-96 w-full rounded-xl" />
-            <div className="space-y-3">
-              <Skeleton className="h-64 w-full rounded-xl" />
-              <Skeleton className="h-48 w-full rounded-xl" />
-            </div>
-          </div>
-        </div>
-        <MobileBottomNav slug={slug} />
-      </>
+      <div className="flex h-full flex-1 flex-col gap-4 bg-card p-7">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-5 w-96" />
+        <Skeleton className="mt-6 h-[50dvh] w-full rounded-[12px]" />
+      </div>
     );
   }
 
-  return (
+  const done = ds?.status === "completed";
+  const base = `/w/${slug}/studio`;
+  const charts = (ds?.profile?.charts as ChartData[] | undefined) ?? ds?.ai_summary?.visualizations ?? [];
+  const missingPatterns =
+    ((ds?.profile?.missing_summary as { patterns?: { columns: string[]; rows: number; pct: number }[] } | undefined)?.patterns) ?? [];
+  const issues = Array.isArray(ds?.ai_summary?.potential_issues) ? ds!.ai_summary!.potential_issues!.map(String) : [];
+  const models = lineage?.models_trained ?? [];
+
+  const inspector = (
     <>
-      <MobileTopBar />
-      <div className="dashboard-content space-y-4">
-        {/* 1. Hero Header */}
-        <DatasetHeroHeader
-          slug={slug}
-          datasetId={datasetId}
-          name={ds?.name ?? "Dataset"}
-          description={ds?.description ?? null}
-          fileFormat={ds?.file_format ?? "csv"}
-          status={ds?.status ?? "pending"}
-          createdAt={ds?.created_at ?? null}
-          onDeployToTraining={handleDeployToTraining}
-          onRename={handleRename}
-        />
-
-        {/* 2. Stats Ring Row */}
-        <DatasetStatsRow
-          rowCount={ds?.row_count ?? null}
-          columnCount={ds?.column_count ?? null}
-          qualityScore={qualityScore}
-          fileSizeBytes={ds?.file_size_bytes ?? 0}
-        />
-
-        {/* 3. Two-Column Content */}
-        <div className="dataset-detail-grid">
-          {/* Left: Tabs */}
-          <div className="animate-fade-in-up flex flex-col min-w-0" style={{ animationDelay: "250ms", minHeight: "calc(100vh - 280px)" }}>
-            <Card className="border-border/40 bg-card/60 overflow-hidden flex flex-col flex-1 min-w-0">
-              <Tabs defaultValue="preview" className="flex flex-col flex-1 min-w-0">
-                {/* Tab toolbar */}
-                <div className="flex items-center border-b border-border/40 px-1">
-                  <TabsList className="w-full justify-start rounded-none border-none bg-transparent p-0 h-auto">
-                    <TabsTrigger
-                      value="preview"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      Preview
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="profile"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      <BarChart3 className="h-3 w-3 mr-1" />
-                      Data Profile
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="charts"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      <BarChart3 className="h-3 w-3 mr-1" />
-                      Charts
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="target"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      <Target className="h-3 w-3 mr-1" />
-                      Target
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="segments"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      <Shapes className="h-3 w-3 mr-1" />
-                      Segments
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="anomalies"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      <ScanSearch className="h-3 w-3 mr-1" />
-                      Unusual rows
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="chat"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      <MessageSquare className="h-3 w-3 mr-1" />
-                      Chat
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="lineage"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      <GitBranch className="h-3 w-3 mr-1" />
-                      Lineage
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="versions"
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-3 py-2.5 text-[11px] font-medium"
-                    >
-                      <GitBranch className="h-3 w-3 mr-1" />
-                      Versions
-                    </TabsTrigger>
-                  </TabsList>
-                  <span className="text-[10px] text-muted-foreground/50 pr-2 hidden md:block shrink-0">
-                    {preview?.rows?.length ?? 0}/{(preview?.total_rows ?? ds?.row_count ?? 0).toLocaleString()} rows
-                  </span>
-                </div>
-
-                {/* Preview Tab */}
-                <TabsContent value="preview" className="mt-0 flex-1 overflow-hidden flex flex-col min-h-0 min-w-0">
-                  {previewLoading ? (
-                    <div className="p-3 space-y-1.5">
-                      {Array.from({ length: 6 }).map((_, i) => (
-                        <Skeleton key={i} className="h-3 w-full" />
-                      ))}
-                    </div>
-                  ) : preview ? (
-                    <DataPreviewTable
-                      columns={preview.columns}
-                      rows={preview.rows}
-                      totalRows={preview.total_rows}
-                      displayedRows={preview.rows.length}
-                      page={previewPage}
-                      pageSize={previewPageSize}
-                      totalPages={Math.ceil((preview.total_rows || 1) / previewPageSize)}
-                      onPageChange={setPreviewPage}
-                    />
-                  ) : (
-                    <div className="py-10 text-center text-[11px] text-muted-foreground">
-                      {ds?.status === "completed" ? "Loading preview..." : "Analysis must complete before preview is available"}
-                    </div>
-                  )}
-                </TabsContent>
-
-                {/* Data Profile Tab */}
-                <TabsContent value="profile" className="mt-0">
-                  <div className="p-4">
-                    <DataProfileGrid
-                      profile={ds?.profile ?? null}
-                      totalRows={ds?.row_count ?? 0}
-                    />
-                  </div>
-                </TabsContent>
-
-                {/* Charts Tab */}
-                <TabsContent value="charts" className="mt-0">
-                  <DatasetCharts
-                    visualizations={(ds?.profile?.charts as ChartData[] | undefined) ?? ds?.ai_summary?.visualizations ?? []}
-                    missingPatterns={
-                      ((ds?.profile?.missing_summary as { patterns?: { columns: string[]; rows: number; pct: number }[] } | undefined)
-                        ?.patterns) ?? []
-                    }
-                    totalRows={ds?.row_count ?? undefined}
-                  />
-                </TabsContent>
-
-                {/* Target Tab */}
-                <TabsContent value="target" className="mt-0">
-                  {ds?.status === "completed" ? (
-                    <TargetAnalysis
-                      slug={slug}
-                      datasetId={datasetId}
-                      columns={((ds?.profile?.columns as Array<{ name: string }>) ?? []).map((c) => c.name)}
-                    />
-                  ) : (
-                    <div className="py-10 text-center text-[11px] text-muted-foreground">Available once analysis completes.</div>
-                  )}
-                </TabsContent>
-
-                {/* Segments Tab */}
-                <TabsContent value="segments" className="mt-0">
-                  {ds?.status === "completed" ? (
-                    <SegmentsPanel slug={slug} datasetId={datasetId} datasetName={ds?.name} />
-                  ) : (
-                    <div className="py-10 text-center text-[11px] text-muted-foreground">Available once analysis completes.</div>
-                  )}
-                </TabsContent>
-
-                {/* Unusual rows Tab */}
-                <TabsContent value="anomalies" className="mt-0">
-                  {ds?.status === "completed" ? (
-                    <AnomaliesPanel slug={slug} datasetId={datasetId} datasetName={ds?.name} />
-                  ) : (
-                    <div className="py-10 text-center text-[11px] text-muted-foreground">Available once analysis completes.</div>
-                  )}
-                </TabsContent>
-
-                {/* Chat Tab */}
-                <TabsContent value="chat" className="mt-0 flex-1 min-h-0 h-full">
-                  <DatasetChat
-                    slug={slug}
-                    datasetId={datasetId}
-                    datasetName={ds?.name ?? "Dataset"}
-                    summary={ds?.ai_summary ?? null}
-                    columns={(ds?.profile?.columns as Array<{ name: string; dtype: string }>) ?? []}
-                    rowCount={ds?.row_count ?? null}
-                    chatHistory={(ds?.chat_history as Array<{ role: "user" | "assistant"; content: string; timestamp: string }>) ?? []}
-                  />
-                </TabsContent>
-
-                {/* Versions Tab */}
-                <TabsContent value="versions" className="mt-0">
-                  <div className="p-4">
-                    <DatasetVersions slug={slug} datasetId={datasetId} />
-                  </div>
-                </TabsContent>
-
-                {/* Lineage Tab */}
-                <TabsContent value="lineage" className="mt-0">
-                  <div className="p-4 space-y-3">
-                    {lineageLoading ? (
-                      <div className="flex items-center justify-center py-8">
-                        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground/40" />
-                      </div>
-                    ) : (
-                      <>
-                        {/* Source node */}
-                        <div className="flex items-center gap-3 p-3 rounded-lg bg-primary/5 border border-primary/10">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                            <svg className="h-4 w-4 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <ellipse cx="12" cy="5" rx="9" ry="3" />
-                              <path d="M3 5V19A9 3 0 0 0 21 19V5" />
-                              <path d="M3 12A9 3 0 0 0 21 12" />
-                            </svg>
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-[12px] font-semibold text-foreground truncate">{ds?.name}</p>
-                            <p className="text-[10px] text-muted-foreground">
-                              {ds?.row_count?.toLocaleString()} rows · {ds?.column_count} columns
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Connector */}
-                        <div className="flex items-center gap-2 pl-5">
-                          <div className="w-px h-5 bg-border/50" />
-                          <div className="h-px flex-1 border-t border-dashed border-border/50" />
-                        </div>
-
-                        {/* Models */}
-                        <div>
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                            Derived Models ({lineage?.models_trained?.length ?? 0})
-                          </p>
-                          {lineage?.models_trained && lineage.models_trained.length > 0 ? (
-                            <div className="space-y-1.5">
-                              {lineage.models_trained.map((m) => (
-                                <button
-                                  key={m.id}
-                                  onClick={() => router.push(`/w/${slug}/studio/models/${m.id}`)}
-                                  className="w-full flex items-center gap-3 rounded-lg border border-border/30 p-3 text-left hover:bg-muted/30 hover:border-border/50 transition-smooth group"
-                                >
-                                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted/50 group-hover:bg-primary/10 transition-smooth">
-                                    <BarChart3 className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-smooth" />
-                                  </div>
-                                  <div className="flex-1 min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-[12px] font-medium text-foreground truncate">{m.name}</span>
-                                      <ModelStatusBadge status={m.status} />
-                                    </div>
-                                    <p className="text-[10px] text-muted-foreground">
-                                      {m.algorithm} · {m.metrics?.accuracy ? `${(m.metrics.accuracy * 100).toFixed(1)}% accuracy` : "No metrics"}
-                                    </p>
-                                  </div>
-                                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/20 group-hover:text-muted-foreground/60 transition-smooth" />
-                                </button>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="rounded-lg border border-dashed border-border/30 p-6 text-center">
-                              <BarChart3 className="h-6 w-6 mx-auto text-muted-foreground/15 mb-2" />
-                              <p className="text-[11px] text-muted-foreground/50 mb-2">No models trained on this dataset yet</p>
-                              <Button variant="ghost" size="sm" className="h-7 text-[10px] text-primary" onClick={handleDeployToTraining}>
-                                <Rocket className="h-3 w-3 mr-1" />
-                                Train your first model
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </TabsContent>
-              </Tabs>
-            </Card>
+      <InspectorSection title="Quality" tour="dataset-quality">
+        {qualityScore == null ? (
+          <p className="text-subhead text-muted-foreground">Not scored yet.</p>
+        ) : (
+          <div className="space-y-2">
+            <p className="flex items-baseline gap-2">
+              <span className="text-[28px] font-semibold leading-none tabular-nums">{Math.round(qualityScore)}</span>
+              <span className="text-subhead text-muted-foreground">of 100 · {getQualityLabel(qualityScore)}</span>
+            </p>
+            <InlineBar value={qualityScore / 100} />
           </div>
-
-          {/* Right: Sidebar */}
-          <div className="space-y-3">
-            <DatasetHealthPanel
-              qualityScore={qualityScore}
-              anomalies={anomalies}
-              suggestedFeatures={features}
-              isFallback={ds?.ai_summary?.is_fallback}
-            />
-            <DatasetMetadataCard
-              fileFormat={ds?.file_format ?? "csv"}
-              fileSizeBytes={ds?.file_size_bytes ?? 0}
-              columnCount={ds?.column_count ?? null}
-              rowCount={ds?.row_count ?? null}
-              createdAt={ds?.created_at ?? null}
-              status={ds?.status ?? "pending"}
-            />
+        )}
+      </InspectorSection>
+      <InspectorSection title="File" tour="dataset-file">
+        <Properties
+          items={[
+            { label: "Rows", value: ds?.row_count?.toLocaleString() ?? "—" },
+            { label: "Columns", value: ds?.column_count ?? "—" },
+            { label: "Format", value: (ds?.file_format ?? "—").toUpperCase() },
+            { label: "Size", value: formatBytes(ds?.file_size_bytes ?? 0) },
+            { label: "Source file", value: <span className="break-all">{ds?.original_filename}</span> },
+            { label: "Added", value: formatDate(ds?.created_at) },
+          ]}
+        />
+      </InspectorSection>
+      {(anomalies.length > 0 || issues.length > 0) && (
+        <InspectorSection title="What we noticed" tour="dataset-noticed">
+          <ul className="space-y-2">
+            {anomalies.map((a, i) => (
+              <li key={`a${i}`} className="flex gap-2 text-subhead">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+                <span>{a.text} <span className="font-medium">{a.column}</span>{a.detail ? <span className="text-muted-foreground"> {a.detail}</span> : null}</span>
+              </li>
+            ))}
+            {issues.slice(0, 4).map((t, i) => (
+              <li key={`i${i}`} className="flex gap-2 text-subhead">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+                <span>{t}</span>
+              </li>
+            ))}
+          </ul>
+        </InspectorSection>
+      )}
+      {ds?.ai_summary?.summary && (
+        <InspectorSection tour="dataset-summary" title={ds.ai_summary.is_fallback ? "Summary (no AI provider set)" : "Summary"}>
+          <p className="text-subhead leading-relaxed text-muted-foreground">{ds.ai_summary.summary}</p>
+        </InspectorSection>
+      )}
+      {features.length > 0 && (
+        <InspectorSection title="Ideas" tour="dataset-ideas">
+          <ul className="space-y-2">
+            {features.slice(0, 5).map((f, i) => (
+              <li key={i} className="flex gap-2 text-subhead">
+                <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>{f}</span>
+              </li>
+            ))}
+          </ul>
+        </InspectorSection>
+      )}
+      <InspectorSection tour="dataset-models" title={`Models trained on it${models.length ? ` · ${models.length}` : ""}`}>
+        {models.length === 0 ? (
+          <p className="text-subhead text-muted-foreground">None yet.</p>
+        ) : (
+          <div className="-mx-2 space-y-px">
+            {models.map((m) => {
+              const pm = primaryMetric("", m.metrics ?? undefined);
+              return (
+                <ListRow key={m.id} href={`${base}/models/${m.id}`} title={m.name}
+                  subtitle={<span className="flex items-center gap-1.5"><RowDot tone={statusTone(m.status)} />{m.algorithm.replace(/_/g, " ")}</span>}
+                  trailing={pm.value != null ? pm.value.toFixed(3) : undefined} />
+              );
+            })}
           </div>
-        </div>
-      </div>
-      <MobileBottomNav slug={slug} />
+        )}
+      </InspectorSection>
     </>
+  );
+
+  return (
+    <Tabs defaultValue="preview" className="flex h-full min-h-0 min-w-0 flex-1">
+      <MainPane
+        title={<EditableTitle name={ds?.name ?? "Dataset"} onRename={handleRename} />}
+        meta={
+          <>
+            <StatusLabel status={ds?.status ?? "pending"} />
+            {done && <span>{ds?.row_count?.toLocaleString()} rows · {ds?.column_count} columns</span>}
+            {ds?.description && <span className="truncate">{ds.description}</span>}
+          </>
+        }
+        back={{ href: `${base}/data`, label: "Data" }}
+        actions={
+          <>
+            <span data-tour="dataset-export" className="inline-flex"><ExportDropdown slug={slug} datasetId={datasetId} datasetName={ds?.name ?? "dataset"} /></span>
+            <Button size="sm" variant="primary" onClick={handleDeployToTraining} disabled={!done} data-tour="dataset-train">
+              <Rocket className="h-3.5 w-3.5" />
+              Train a model
+            </Button>
+          </>
+        }
+        tabs={
+          <TabsList>
+            <TabsTrigger value="preview">Preview</TabsTrigger>
+            <TabsTrigger value="columns"><BarChart3 className="h-3.5 w-3.5" />Columns</TabsTrigger>
+            <TabsTrigger value="prepare"><Wand2 className="h-3.5 w-3.5" />Prepare</TabsTrigger>
+            <TabsTrigger value="target"><Target className="h-3.5 w-3.5" />Target</TabsTrigger>
+            <TabsTrigger value="patterns"><Shapes className="h-3.5 w-3.5" />Patterns</TabsTrigger>
+            <TabsTrigger value="chat"><MessageSquare className="h-3.5 w-3.5" />Chat</TabsTrigger>
+            <TabsTrigger value="history"><GitBranch className="h-3.5 w-3.5" />History</TabsTrigger>
+          </TabsList>
+        }
+        inspector={inspector}
+      >
+        <TabsContent value="preview" className="space-y-4" data-tour="dataset-preview">
+          {!done ? (
+            <Unavailable status={ds?.status} />
+          ) : previewLoading || !preview ? (
+            <Skeleton className="h-[50dvh] rounded-[12px]" />
+          ) : (
+            <DataPreviewTable
+              columns={preview.columns}
+              rows={preview.rows}
+              totalRows={preview.total_rows}
+              displayedRows={preview.rows.length}
+              page={previewPage}
+              pageSize={previewPageSize}
+              totalPages={Math.ceil((preview.total_rows || 1) / previewPageSize)}
+              onPageChange={setPreviewPage}
+              maxHeight="min(calc(100dvh - 300px), 62dvh)"
+            />
+          )}
+        </TabsContent>
+
+        <TabsContent value="columns" className="space-y-8">
+          <Section tour="dataset-columns" title="Every column" description="Type, how complete it is, and what it holds.">
+            <DataProfileGrid profile={ds?.profile ?? null} totalRows={ds?.row_count ?? 0} />
+          </Section>
+          <Section tour="dataset-charts" title="Charts" description="One chart per column, how columns relate, and which go missing together.">
+            <DatasetCharts visualizations={charts} missingPatterns={missingPatterns} totalRows={ds?.row_count ?? undefined} />
+          </Section>
+        </TabsContent>
+
+        <TabsContent value="prepare" data-tour="dataset-prepare">
+          {done ? (
+            <PreparePanel slug={slug} datasetId={datasetId} datasetName={ds?.name} parentId={ds?.parent_dataset_id} recipe={ds?.recipe} />
+          ) : (
+            <Unavailable status={ds?.status} />
+          )}
+        </TabsContent>
+
+        <TabsContent value="target" data-tour="dataset-target">
+          {done ? (
+            <TargetAnalysis slug={slug} datasetId={datasetId}
+              columns={((ds?.profile?.columns as Array<{ name: string }>) ?? []).map((c) => c.name)} />
+          ) : (
+            <Unavailable status={ds?.status} />
+          )}
+        </TabsContent>
+
+        <TabsContent value="patterns" className="space-y-10">
+          {done ? (
+            <>
+              <Section tour="dataset-segments" title="Segments" description="Groups of rows that look alike, and what sets each apart.">
+                <SegmentsPanel slug={slug} datasetId={datasetId} datasetName={ds?.name} />
+              </Section>
+              <Section tour="dataset-unusual" title="Unusual rows" description="Rows that stand apart from the rest, and why.">
+                <AnomaliesPanel slug={slug} datasetId={datasetId} datasetName={ds?.name} />
+              </Section>
+            </>
+          ) : (
+            <Unavailable status={ds?.status} />
+          )}
+        </TabsContent>
+
+        <TabsContent value="chat" data-tour="dataset-chat">
+          <DatasetChat
+            slug={slug}
+            datasetId={datasetId}
+            datasetName={ds?.name ?? "this dataset"}
+            summary={ds?.ai_summary ?? null}
+            columns={(ds?.profile?.columns as Array<{ name: string; dtype: string }>) ?? []}
+            rowCount={ds?.row_count ?? null}
+            chatHistory={(ds?.chat_history as Array<{ role: "user" | "assistant"; content: string; timestamp: string }>) ?? []}
+          />
+        </TabsContent>
+
+        <TabsContent value="history" className="space-y-8">
+          <Section tour="dataset-versions" title="Versions" description="Each upload of this dataset, and what changed between them.">
+            <DatasetVersions slug={slug} datasetId={datasetId} />
+          </Section>
+          <Section tour="dataset-lineage" title="Lineage" description="Where this data came from and the models trained on it.">
+            {ds?.parent_dataset_id && (
+              <Notice tone="info" title="Prepared from another dataset">
+                <Link href={`${base}/data/${ds.parent_dataset_id}`} className="text-link hover:underline">Open the source dataset</Link>
+              </Notice>
+            )}
+            {lineageLoading ? (
+              <Skeleton className="h-24 rounded-[12px]" />
+            ) : models.length === 0 ? (
+              <Group>
+                <EmptyState title="No models yet" description="Models trained on this data are listed here."
+                  action={done && <Button size="sm" variant="secondary" onClick={handleDeployToTraining}>Train a model</Button>} />
+              </Group>
+            ) : (
+              <Group rows>
+                {models.map((m) => {
+                  const pm = primaryMetric("", m.metrics ?? undefined);
+                  return (
+                    <button key={m.id} onClick={() => router.push(`${base}/models/${m.id}`)}
+                      className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-fill">
+                      <RowDot tone={statusTone(m.status)} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-callout font-medium">{m.name}</span>
+                        <span className="block text-subhead text-muted-foreground">{m.algorithm.replace(/_/g, " ")} · {formatDate(m.created_at)}</span>
+                      </span>
+                      <span className="text-subhead tabular-nums text-muted-foreground">{pm.value != null ? `${pm.label} ${pm.value.toFixed(3)}` : "—"}</span>
+                    </button>
+                  );
+                })}
+              </Group>
+            )}
+          </Section>
+        </TabsContent>
+      </MainPane>
+    </Tabs>
   );
 }

@@ -73,10 +73,10 @@ export function ConfirmDialog({
     <div className="fixed inset-0 z-[100] flex items-center justify-center">
       <div
         ref={overlayRef}
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm animate-in fade-in-0"
+        className="absolute inset-0 bg-black/30 backdrop-blur-[2px] dark:bg-black/50"
         onClick={() => !isLoading && onOpenChange(false)}
       />
-      <div className="relative z-10 w-full max-w-md mx-4 rounded-2xl border bg-card shadow-xl animate-in fade-in-0 zoom-in-95">
+      <div className="relative z-10 w-full max-w-md mx-4 rounded-[22px] bg-popover shadow-xl ring-1 ring-black/[0.05] dark:ring-white/10 animate-[dialog-in_.32s_cubic-bezier(.22,1,.36,1)]">
         <div className="flex items-start justify-between p-6 pb-0">
           <div className="flex items-center gap-3">
             <div className={cn(
@@ -88,11 +88,11 @@ export function ConfirmDialog({
                 confirmVariant === "destructive" ? "text-destructive" : "text-primary"
               )} />
             </div>
-            <h2 className="text-lg font-semibold text-foreground">{title}</h2>
+            <h2 className="text-headline text-foreground">{title}</h2>
           </div>
           <button
             onClick={() => onOpenChange(false)}
-            className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-smooth"
+            className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-fill transition-smooth"
             disabled={isLoading}
           >
             <X className="h-4 w-4" />

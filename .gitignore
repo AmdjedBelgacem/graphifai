@@ -70,6 +70,9 @@ backend/storage/
 frontend/v10/
 *.tsbuildinfo
 
-# Agent tool state
-.freebuff/
-.zcode/
+# Pretrained networks (scripts/fetch_pretrained.py)
+backend/pretrained/
+
+# Hosted test deployment (deploy/vercel): build folder and Vercel project links
+deploy/vercel/.build/
+.vercel/

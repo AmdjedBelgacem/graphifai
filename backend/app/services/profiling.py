@@ -71,7 +71,7 @@ def _hashable(s: pd.Series) -> pd.Series:
 
 
 def column_kind(s: pd.Series) -> str:
-    """numeric, boolean, datetime, categorical, text or empty."""
+    """numeric, boolean, datetime, categorical, text, image or empty."""
     from app.services.features import _looks_like_dates
 
     non_null = s.dropna()
@@ -85,6 +85,10 @@ def column_kind(s: pd.Series) -> str:
         return "datetime"
     if _looks_like_dates(s):
         return "datetime"
+    from app.services.images import looks_like_images
+
+    if looks_like_images(non_null):
+        return "image"
     text = non_null.astype(str)
     unique_ratio = non_null.nunique() / max(len(non_null), 1)
     if unique_ratio > 0.5 and (text.str.split().str.len().mean() >= 4 or text.str.len().mean() >= 40):
@@ -173,6 +177,8 @@ class DataProfiler:
             })
             if s.dtype == object:
                 info["top_values"] = self._top_values(s)
+        elif kind == "image":
+            info["note"] = "Images (base64 PNG/JPEG): modelled through colour, edge and layout features."
         elif kind in ("categorical", "text"):
             counts = s.value_counts()
             info["top_values"] = self._top_values(s, counts)
