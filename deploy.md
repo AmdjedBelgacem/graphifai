@@ -36,7 +36,7 @@ minutes, so plan on roughly 60–80 jobs a month across every tester. Supabase p
 project after a week without use (open the dashboard to resume it).
 
 **Sign-up is by invitation**: only emails listed in `ALLOWED_SIGNUP_EMAILS` (comma-separated, an
-`@domain` entry allows a whole domain) or invited to a workspace can register.
+`@domain` entry allows a whole domain) or invited to a workspace can register. `*` lets anyone sign up.
 
 ### Set up once
 
@@ -64,6 +64,11 @@ project after a week without use (open the dashboard to resume it).
 deploy/vercel/deploy.sh api
 deploy/vercel/deploy.sh web
 ```
+
+After a successful deploy the script removes every older deployment of that project (the live one
+stays). Vercel keeps each deployment's functions, and the API stores its ~330 MB bundle twice (web
+function + queue worker), which Hobby counts against its 10 GB Functions Storage. Set
+`KEEP_OLD_DEPLOYMENTS=1` to keep them (for example to roll back from the dashboard).
 
 The API build runs `scripts/hosted_setup.py`: it creates every table on an empty database
 (`create_all` + `alembic stamp head`; later builds run `alembic upgrade head`), turns on Row Level

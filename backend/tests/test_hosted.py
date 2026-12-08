@@ -240,6 +240,10 @@ async def test_hosted_sign_up_is_by_invitation(hosted, client, db, test_user, te
     invited = await client.post("/api/v1/auth/register", json={**SIGNUP, "username": "tester3", "email": "invited@example.net"})
     assert invited.status_code == 201, invited.text
 
+    monkeypatch.setattr(settings, "ALLOWED_SIGNUP_EMAILS", "*")
+    anyone = await client.post("/api/v1/auth/register", json={**SIGNUP, "username": "tester4", "email": "stranger@example.net"})
+    assert anyone.status_code == 201, anyone.text
+
 
 @pytest.mark.asyncio
 async def test_local_sign_up_stays_open(client):

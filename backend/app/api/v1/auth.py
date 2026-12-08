@@ -116,13 +116,13 @@ async def _create_session(db: AsyncSession, user_id: uuid.UUID, request: Request
 
 
 async def _may_sign_up(db: AsyncSession, email: str) -> bool:
-    """Hosted deployment only: the email (or its @domain) is in ALLOWED_SIGNUP_EMAILS, or someone
-    invited it to a workspace and the invitation is still open."""
+    """Hosted deployment only: ALLOWED_SIGNUP_EMAILS is "*" (anyone), the email (or its @domain) is in
+    it, or someone invited it to a workspace and the invitation is still open."""
     from app.models.invitation import Invitation
 
     email = email.strip().lower()
     allowed = {e.strip().lower() for e in settings.ALLOWED_SIGNUP_EMAILS.split(",") if e.strip()}
-    if email in allowed or ("@" + email.rsplit("@", 1)[-1]) in allowed:
+    if "*" in allowed or email in allowed or ("@" + email.rsplit("@", 1)[-1]) in allowed:
         return True
     invited = await db.scalar(select(Invitation.id).where(
         func.lower(Invitation.email) == email,
